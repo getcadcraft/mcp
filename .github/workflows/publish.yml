@@ -1,5 +1,10 @@
-# Publishes to npm when a GitHub release is published (tag v<version> = package.json's version), with provenance: npm shows
-# which commit and workflow built it. Needs the repo secret NPM_TOKEN (an automation token of the getcadcraft npm org).
+# Publishes to npm when a GitHub release is published (tag v<version> = package.json's version). No npm token and no sign-in: npm
+# trusts this workflow of this repository (trusted publishing, OpenID Connect), set once in the package's settings on npmjs.com
+# (publisher: GitHub Actions, organization getcadcraft, repository mcp, workflow publish.yml, environment npm, npm publish allowed).
+# npm adds the provenance itself: the package's page shows the commit and the workflow that built it.
+# The job runs in the environment "npm": give that environment a required reviewer in this repository's settings and every publish
+# waits for that person's approval; leave it without one and a release publishes by itself.
+# A version with a hyphen (0.14.2-test.1) goes out under the tag "test", so "latest" does not move.
 name: Publish
 
 on:
@@ -13,15 +18,24 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    environment: npm
+    timeout-minutes: 20
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
       - name: Tag matches the version
-        run: test "v$(node -p "require('./package.json').version")" = "${{ github.event.release.tag_name }}"
+        run: test "v$(node -p "require('./package.json').version")" = "$RELEASE_TAG"
+      - name: npm is new enough for trusted publishing (11.5.1)
+        run: node -e "const [a,b,c]=process.argv[1].split('.').map(Number); if (a<11||(a===11&&(b<5||(b===5&&c<1)))) { console.error('npm '+process.argv[1]+' is too old'); process.exit(1); }" "$(npm --version)"
       - run: npm test
-      - run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Publish
+        run: |
+          case "$RELEASE_TAG" in
+            *-*) npm publish --access public --tag test ;;
+            *)   npm publish --access public ;;
+          esac
