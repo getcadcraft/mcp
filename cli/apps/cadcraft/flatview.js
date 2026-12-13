@@ -20,6 +20,7 @@ import { faceTris, faceNormal } from './m3d/model.js';
 import { apply } from './m3d/vec.js';
 import { mPerUnit } from './model3d.js';
 import { t } from './i18n.js';
+import { dot3 as dot } from './geom-vec.js';   // shared helpers (0.11 PERF.74; tools/perf/util-copies.mjs)
 
 const S2 = Math.SQRT1_2, S3 = 1 / Math.sqrt(3), S6 = 1 / Math.sqrt(6);
 /** View frames: u (to the right on paper), v (up on paper), w (toward the viewer); u × v = w. */
@@ -32,11 +33,10 @@ export const VIEWS = {
   left: { u: [0, -1, 0], v: [0, 0, 1], w: [-1, 0, 0] },
   iso: { u: [S2, S2, 0], v: [-S6, S6, 2 * S6], w: [S3, -S3, S3] },
 };
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const edgeKey = (a, b) => (a < b ? a + '|' + b : b + '|' + a);
 
 /** Every edge and triangle of the model in the view's frame (u, v, depth toward the viewer). */
-function collect(model, V) {
+export function collect(model, V) {
   const tris = [], edges = [];
   model.walk((def, m) => {
     if (def === model.root && !def.faces.size && !def.edges.size) return;
@@ -70,7 +70,7 @@ function collect(model, V) {
 
 /** The model seen from `view`, edges split into visible and hidden runs (meters, in the view's u, v). */
 export function projectModel(model, view = 'front', { hidden = true } = {}) {
-  const V = VIEWS[view] || VIEWS.front;
+  const V = view && typeof view === 'object' ? view : VIEWS[view] || VIEWS.front;   // MW.504: a frame { u, v, w } of its own (a sheet viewport's view)
   const { tris, edges } = collect(model, V);
   const box = { u0: Infinity, v0: Infinity, u1: -Infinity, v1: -Infinity };
   for (const [a, b] of edges) for (const p of [a, b]) { box.u0 = Math.min(box.u0, p[0]); box.u1 = Math.max(box.u1, p[0]); box.v0 = Math.min(box.v0, p[1]); box.v1 = Math.max(box.v1, p[1]); }

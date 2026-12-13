@@ -5,7 +5,7 @@
  * handrails with balusters on the open sides; the stairwell cut in the floor above. No DOM: bin/test-bimcraft.mjs --res.
  *
  *   STAIR_KINDS · STAIR_LIMITS · stairLayout(spec) → { n, riser, tread, run, pieces, outline, sides, walk, checks }
- *   readStairs(w) · placeStair({ level, start, angle, kind, turn, width, … }) → op · changeStair(guid, ch) → op ·
+ *   readStairs(w) · placeStair({ level, start, angle, kind, turn, width, … }) → op · changeStair(guid, ch) → op · changeStairIn(w, guid, ch) ·
  *   removeStairs([guid]) → op · syncStairs(w, storey) (res-follow.js: a level's height or the floor above changed)
  *
  * spec: { kind: 'straight'|'l'|'u'|'winder', turn: 'left'|'right', start: [x, y] (the middle of the bottom step's front edge,
@@ -26,12 +26,21 @@ import { ModelWriter, round } from './model-write.js';
 import { readLevels } from './model-levels.js';
 import { planLoops } from './model-rooms.js';
 import { railingParts, railingItems } from './res-railing.js';
-import { ids, val, inv4, mul4, apply4 } from './ifc-util.js';
+import { ids, val } from './ifc-util.js';
+import { pinGuardGuid } from './pin-core.js';
+import { syncCut, floorsAbove } from './headroom-cut.js';
 import { t as tr } from './i18n.js';
+import { FLOOR, CEIL, stairAdvice, spiralAdvice, advise } from './draw-advice.js';   // 0.10 BK.73: unusual sizes are advised, not refused
+import { ringArea as area } from './geom2d.js';   // shared helpers (0.11 PERF.74; tools/perf/util-copies.mjs)
 
 const IN = 25.4;
 export const STAIR_PSET = 'CadCraft_Stair', WELL_PSET = 'CadCraft_StairWell';
-export const STAIR_KINDS = ['straight', 'l', 'u', 'winder', 'spiral'];   // spiral: 0.6 round 2 (bim-comforts_PART_2)
+export const STAIR_KINDS = ['straight', 'l', 'u', 'winder', 'spiral', 'curved'];   // curved: 0.14 MW.523   // spiral: 0.6 round 2 (bim-comforts_PART_2)
+/** 0.14 MW.523 "Built as": solid steps (as before), one folded plate (tread and riser of one thickness, the underside follows the steps), or treads
+ *  standing out of a wall (open risers, no waist). The thickness left at 0 takes the labelled default of the mode; `embed` is how far a tread goes into
+ *  the wall for the drawing. A spiral stair is always solid. */
+export const BUILT_AS = ['solid', 'folded', 'cantilever'];
+export const BUILT_DEFAULT = { folded: 150, cantilever: 60 };
 export const STAIR_LIMITS = { riserMax: 7.75 * IN, treadMin: 10 * IN, widthMin: 36 * IN, headroom: 80 * IN, railMin: 34 * IN, railMax: 38 * IN };
 /**
  * 0.8 REG.1: the limits the checks use come from the active regulation pack (regs/active.js calls useStairLimits). Until a pack
@@ -41,8 +50,8 @@ export const STAIR_LIMITS = { riserMax: 7.75 * IN, treadMin: 10 * IN, widthMin: 
 let LIM = STAIR_LIMITS;
 export function useStairLimits(limits) { LIM = limits ? { riserMax: null, treadMin: null, widthMin: null, headroom: null, railMin: null, railMax: null, ...limits } : STAIR_LIMITS; }
 export const stairLimits = () => LIM;
-export const STAIR_DEFAULTS = { kind: 'straight', turn: 'left', width: 36 * IN, riserMax: 7.75 * IN, tread: 10 * IN, split: 0.5, gap: 2 * IN, railings: 'both', railHeight: 36 * IN, well: true };
-const IFC_TYPE = { straight: 'STRAIGHT_RUN_STAIR', l: 'QUARTER_TURN_STAIR', u: 'HALF_TURN_STAIR', winder: 'QUARTER_WINDING_STAIR', spiral: 'SPIRAL_STAIR' };
+export const STAIR_DEFAULTS = { kind: 'straight', turn: 'left', width: 36 * IN, riserMax: 7.75 * IN, tread: 10 * IN, split: 0.5, gap: 2 * IN, railings: 'both', railHeight: 36 * IN, well: true, top: 'level', rise: 0, built: 'solid', plate: 0, wallSide: 'left', embed: 100 };   // top: 'level' (to the level above) | 'rise' (up `rise`; 0.12.1 DOME.13)
+const IFC_TYPE = { straight: 'STRAIGHT_RUN_STAIR', l: 'QUARTER_TURN_STAIR', u: 'HALF_TURN_STAIR', winder: 'QUARTER_WINDING_STAIR', spiral: 'SPIRAL_STAIR', curved: 'CURVED_RUN_STAIR' };
 /**
  * Spiral stairs (0.6 round 2, session bim-comforts_PART_2): wedge treads round a centre post, turning left (anticlockwise going
  * up) or right; `start` is the post's centre, `angle` the direction of the bottom tread's front edge, `width` the tread from the
@@ -55,6 +64,12 @@ export const SPIRAL_DEFAULTS = { riserMax: 9.5 * IN, tread: 7.5 * IN, width: 30 
 
 // ------------------------------------------------------------------------------------------------------------ layout
 export function stairLayout(spec0) {
+  const L = stairLayoutBase(spec0);
+  const built = spec0.kind === 'spiral' || L.error ? 'solid' : BUILT_AS.includes(spec0.built) ? spec0.built : 'solid';
+  if (built !== 'solid') L.built = builtSolids(L, built, spec0);
+  return L;
+}
+function stairLayoutBase(spec0) {
   const s = { ...STAIR_DEFAULTS, ...(spec0.kind === 'spiral' ? SPIRAL_DEFAULTS : {}), ...spec0 };
   const H = s.height, w = s.width, d = s.tread;
   const n = Math.max(2, Math.ceil(H / s.riserMax - 1e-9)), r = H / n, T = n - 1;
@@ -70,6 +85,7 @@ export function stairLayout(spec0) {
   const ins = 2 * IN;
   const railL = s.railings === 'both' || s.railings === 'left', railR = s.railings === 'both' || s.railings === 'right';
   const nosingSide = (sA, sB, t, zA, zB) => [[...P(sA, t), zA], [...P(sB, t), zB]];
+  if (s.kind === 'curved') return curvedLayout(s, { n, r, T, w, ins, pieces, sides, walk, flight });
   if (s.kind === 'spiral') return spiralLayout(s, { n, r, T, d, w, a0, ins, pieces, sides, walk, flight });
   if (s.kind === 'straight') {
     const treads = [];
@@ -153,7 +169,57 @@ export function stairLayout(spec0) {
   const run = s.kind === 'straight' ? T * d : null;
   return { n, riser: r, tread: d, treads: T, run, pieces, outline, sides, walk, checks, spec: s };
 }
-function area(p) { let s = 0; for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; s += a[0] * b[1] - a[1] * b[0]; } return s / 2; }
+// ------------------------------------------------------------------------------------------------------------ built as (0.14 MW.523)
+const segDist = (p, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy, k = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0; return Math.hypot(p[0] - a[0] - k * dx, p[1] - a[1] - k * dy); };
+const meanOf = (poly) => [poly.reduce((q, v) => q + v[0], 0) / poly.length, poly.reduce((q, v) => q + v[1], 0) / poly.length];
+/** The edge a step is entered by: the longest edge it shares with the step before (the first step: the edge nearest the foot of the walk line) → { a, b, n (unit, into the step) }. */
+function frontEdge(poly, prev, foot) {
+  const c = meanOf(poly);
+  let best = null;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len < 1) continue;
+    const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const shared = prev && [a, b].every((v) => prev.some((q, j) => segDist(v, q, prev[(j + 1) % prev.length]) < 1.5));
+    const score = prev ? (shared ? 1e6 + len : -Math.hypot(m[0] - meanOf(prev)[0], m[1] - meanOf(prev)[1])) : -Math.hypot(m[0] - foot[0], m[1] - foot[1]);
+    if (!best || score > best.score) best = { a, b, len, score };
+  }
+  const e = [(best.b[0] - best.a[0]) / best.len, (best.b[1] - best.a[1]) / best.len];
+  let n = [-e[1], e[0]];
+  const m = [(best.a[0] + best.b[0]) / 2, (best.a[1] + best.b[1]) / 2];
+  if ((c[0] - m[0]) * n[0] + (c[1] - m[1]) * n[1] < 0) n = [-n[0], -n[1]];
+  return { a: best.a, b: best.b, n };
+}
+/**
+ * The solids of a folded-plate or cantilevered-tread stair: puts `solids` ([{ poly, z0, h }]) on every step and landing of the layout and
+ * returns { mode, plate, gap (the clear height between one tread's top and the next one's underside, open risers only), side, embed, wall
+ * (a point on each step's wall side, plan mm) }. Folded: each step is a slab t thick under its top plus a strip t deep at its front edge hanging down
+ * to the step before (so the section is a zigzag t thick everywhere and nothing overlaps). Cantilevered: a slab t thick, pushed `embed` into the wall
+ * on the wall side (left or right, seen walking up), no risers.
+ */
+function builtSolids(L, mode, s) {
+  const t = s.plate > 0 ? s.plate : BUILT_DEFAULT[mode], r = L.riser, embed = s.embed > 0 ? s.embed : 100, side = s.wallSide === 'right' ? -1 : 1;
+  const seq = [];
+  for (const pc of L.pieces) { if (pc.kind === 'landing') seq.push({ o: pc, poly: pc.poly, z: pc.z }); else for (const tr of pc.treads || []) seq.push({ o: tr, poly: tr.poly, z: tr.z }); }
+  const foot = L.walk[0] || meanOf(seq[0].poly), wall = [];
+  seq.forEach((e, i) => {
+    const prev = i ? seq[i - 1] : null, F = frontEdge(e.poly, prev?.poly || null, foot);
+    const solids = [];
+    if (mode === 'folded') {
+      const depth = Math.max(...e.poly.map((v) => (v[0] - F.a[0]) * F.n[0] + (v[1] - F.a[1]) * F.n[1])), tt = Math.min(t, depth);
+      solids.push({ poly: e.poly, z0: e.z - t, h: t });
+      const z0 = prev ? prev.z - t : 0, h = e.z - t - z0;
+      if (h > 0.5) solids.push({ poly: [F.a, F.b, [F.b[0] + F.n[0] * tt, F.b[1] + F.n[1] * tt], [F.a[0] + F.n[0] * tt, F.a[1] + F.n[1] * tt]], z0, h });
+    } else {
+      const nl = [-F.n[1] * side, F.n[0] * side], c = meanOf(e.poly), at = [];
+      const poly = e.poly.map((v) => { if ((v[0] - c[0]) * nl[0] + (v[1] - c[1]) * nl[1] > 1) { at.push(v); return [v[0] + nl[0] * embed, v[1] + nl[1] * embed]; } return v; });
+      wall.push(at.length ? meanOf(at) : null);
+      solids.push({ poly, z0: e.z - t, h: t });
+    }
+    e.o.solids = solids;
+  });
+  return { mode, plate: t, gap: mode === 'cantilever' ? r - t : null, side: side > 0 ? 'left' : 'right', embed, wall };
+}
 /** A spiral stair's treads (wedges round the post), its post, the outside handrail, the walk line, the outline (0.6 round 2). */
 function spiralLayout(s, { n, r, T, d, w, a0, ins, pieces, sides, walk, flight }) {
   const rp = (s.post > 0 ? s.post : SPIRAL_DEFAULTS.post) / 2, Ro = rp + w, walkR = rp + SPIRAL_LIMITS.walk;
@@ -182,8 +248,60 @@ function spiralLayout(s, { n, r, T, d, w, a0, ins, pieces, sides, walk, flight }
   return { n, riser: r, tread: d, treads: T, run: null, pieces, outline, sides, walk, checks, spec: s, spiral: { post: rp * 2, outer: Ro, walk: walkR, angle: dA * 180 / Math.PI, sweep: sweep * 180 / Math.PI } };
 }
 
+/**
+ * 0.14 MW.523: a curved flight along an arc that is not a spiral. `start`, `through` (a point on the walk line) and `end` fix a circle
+ * and the stretch of it walked; the walk line is where the going is measured, WALK = 12" out from the narrow (inner) edge, the spiral's
+ * own rule (SPIRAL_LIMITS.walk). The steps are equal sectors of the walk line (going = arc length / sectors), so they taper toward the
+ * inner edge. The least going at the narrow end is checked against the spiral's labelled figure; the going on the walk line against
+ * the active rule set's tread (no figure when the pack gives none). `land` = risers before an optional level landing sector (two
+ * sectors wide; 0 = none).
+ */
+function curvedLayout(s, { n, r, T, w, ins, pieces, sides, walk, flight }) {
+  const [A, B, C] = [s.start, s.through, s.end];
+  if (!A || !B || !C) return { error: 'res.err.curvedpts', n, riser: r, tread: s.tread };
+  const D = 2 * (A[0] * (B[1] - C[1]) + B[0] * (C[1] - A[1]) + C[0] * (A[1] - B[1]));
+  if (Math.abs(D) < 1e-6) return { error: 'res.err.curvedline', n, riser: r, tread: s.tread };
+  const a2 = A[0] ** 2 + A[1] ** 2, b2 = B[0] ** 2 + B[1] ** 2, c2 = C[0] ** 2 + C[1] ** 2;
+  const c = [(a2 * (B[1] - C[1]) + b2 * (C[1] - A[1]) + c2 * (A[1] - B[1])) / D, (a2 * (C[0] - B[0]) + b2 * (A[0] - C[0]) + c2 * (B[0] - A[0])) / D];
+  const Rw = Math.hypot(A[0] - c[0], A[1] - c[1]);
+  const dir = ((B[0] - A[0]) * (C[1] - B[1]) - (B[1] - A[1]) * (C[0] - B[0])) > 0 ? 1 : -1;   // anticlockwise going up = turns left
+  const a0 = Math.atan2(A[1] - c[1], A[0] - c[0]);
+  const wrap = (x) => { let y = x % (2 * Math.PI); if (y < 0) y += 2 * Math.PI; return y; };
+  const sweep = wrap(dir * (Math.atan2(C[1] - c[1], C[0] - c[0]) - a0));
+  const Ri = Rw - SPIRAL_LIMITS.walk, Ro = Ri + w;
+  if (!(Ri > 1)) return { error: 'res.err.curvedtight', n, riser: r, tread: s.tread };
+  const land = Number.isInteger(s.land) && s.land >= 1 && s.land <= T - 1 ? s.land : 0;
+  const S = T + (land ? 1 : 0), dA = sweep / S, d = Rw * dA;
+  const pt = (rad, a) => [c[0] + rad * Math.cos(a), c[1] + rad * Math.sin(a)];
+  const arc = (rad, from, to) => { const k = Math.max(1, Math.ceil(Math.abs(to - from) / (6 * Math.PI / 180))); const out = []; for (let j = 0; j <= k; j++) out.push(pt(rad, from + (to - from) * j / k)); return out; };
+  const ccw = (poly) => (area(poly) < 0 ? poly.slice().reverse() : poly);
+  const sector = (b0, b1) => ccw([...arc(Ri, b0, b1), ...arc(Ro, b1, b0)]);
+  const at = (k) => a0 + dir * k * dA;
+  let cur = [], sec = 0;
+  const close = () => { if (cur.length) pieces.push({ kind: 'flight', treads: cur, risers: cur.length + 1, n: cur.length, curved: true }); cur = []; };
+  for (let i = 0; i < T; i++) {
+    if (land && i === land - 1) { close(); pieces.push({ kind: 'landing', poly: sector(at(sec), at(sec + 2)), z: (i + 1) * r }); sec += 2; continue; }
+    cur.push({ poly: sector(at(sec), at(sec + 1)), z: (i + 1) * r, i });
+    sec++;
+  }
+  close();
+  if (!land) pieces[0].risers = n;
+  // the steps' own rails: the inner and outer edge, rising with the nosings (two points a step so they read as curves)
+  const railL = s.railings === 'both' || s.railings === 'left', railR = s.railings === 'both' || s.railings === 'right';
+  const hz = (k) => (!land || k <= land - 1 ? (1 + k) * r : k >= land + 1 ? k * r : land * r);   // the rail's height at k steps along: flat over the landing
+  const edge = (rad) => { const out = []; for (let j = 0; j <= 2 * S; j++) { const k = j / 2; out.push([...pt(rad, a0 + dir * k * dA), hz(k)]); } return out; };
+  const inner = dir > 0 ? railL : railR, outer = dir > 0 ? railR : railL;
+  if (inner) sides.push(edge(Ri + ins));
+  if (outer) sides.push(edge(Ro - ins));
+  for (let k = 0; k <= S; k++) walk.push(pt(Rw, at(k)));
+  const outline = [ccw([...arc(Ri, a0, a0 + dir * sweep), ...arc(Ro, a0 + dir * sweep, a0)])];
+  const narrow = Ri * dA;
+  const checks = { riser: r <= s.riserMax + 1e-6 && (LIM.riserMax === null || r <= LIM.riserMax + 1e-6), tread: LIM.treadMin === null || d >= LIM.treadMin - 1e-6, narrow: narrow >= SPIRAL_LIMITS.treadMin - 1e-6, width: LIM.widthMin === null || w >= LIM.widthMin - 1e-6, rail: s.railings === 'none' || ((LIM.railMin === null || s.railHeight >= LIM.railMin - 1e-6) && (LIM.railMax === null || s.railHeight <= LIM.railMax + 1e-6)) };
+  return { n, riser: r, tread: d, treads: T, run: null, pieces, outline, sides, walk, checks, spec: s, curved: { center: c, walk: Rw, inner: Ri, outer: Ro, narrow, angle: dA * 180 / Math.PI, sweep: sweep * 180 / Math.PI, dir, land } };
+}
+
 // ------------------------------------------------------------------------------------------------------------ reading
-const NUM = ['StartX', 'StartY', 'Width', 'Height', 'RiserMax', 'Tread', 'Gap', 'RailHeight', 'Post'];
+const NUM = ['StartX', 'StartY', 'Width', 'Height', 'RiserMax', 'Tread', 'Gap', 'RailHeight', 'Post', 'Plate', 'Embed'];
 export function readStairs(w) {
   const out = [];
   let list = [];
@@ -197,7 +315,8 @@ export function readStairs(w) {
     out.push({
       id, guid: val(l.GlobalId), storey: so.get(id) ?? null, topLevel: ps.TopLevel || '', kind: STAIR_KINDS.includes(ps.Kind) ? ps.Kind : 'straight', turn: ps.Turn === 'right' ? 'right' : 'left',
       start: [num('StartX'), num('StartY')], angle: Number(ps.Angle || 0), width: num('Width'), fixedHeight: num('Height'), riserMax: num('RiserMax'), tread: num('Tread'), split: Number(ps.Split ?? 0.5), gap: num('Gap'),
-      railings: ['both', 'left', 'right', 'none'].includes(ps.Railings) ? ps.Railings : 'both', railHeight: num('RailHeight'), post: num('Post') || SPIRAL_DEFAULTS.post, well: ps.Well === true || /^(\.?T\.?|true)$/i.test(String(ps.Well ?? '')), key: ps.ShapeKey || '', parts: partsOf(w, id),
+      railings: ['both', 'left', 'right', 'none'].includes(ps.Railings) ? ps.Railings : 'both', railHeight: num('RailHeight'), post: num('Post') || SPIRAL_DEFAULTS.post, through: ps.ThroughX !== undefined ? [num('ThroughX'), num('ThroughY')] : null, end: ps.EndX !== undefined ? [num('EndX'), num('EndY')] : null, land: Number(ps.Land || 0), well: ps.Well === true || /^(\.?T\.?|true)$/i.test(String(ps.Well ?? '')), key: ps.ShapeKey || '', parts: partsOf(w, id), built: BUILT_AS.includes(ps.Built) ? ps.Built : 'solid', plate: num('Plate'), wallSide: ps.WallSide === 'right' ? 'right' : 'left', embed: num('Embed') || STAIR_DEFAULTS.embed,
+      top: ps.Top === 'rise' ? 'rise' : 'level', rise: num('Rise'),   // 0.12.1 DOME.13: 'rise' = up a typed height, not to the level above
     });
   }
   return out;
@@ -208,6 +327,7 @@ function partsOf(w, id) {
 }
 /** Floor to floor: the bottom level to the level above it (else the stair's own height). */
 export function stairHeight(w, st, levels = readLevels(w)) {
+  if (st.top === 'rise' && st.rise > 0) return { height: st.rise, top: null };   // 0.12.1 DOME.13: up a rise: no level above to follow, no stairwell
   const i = levels.findIndex((l) => l.id === st.storey);
   const top = st.topLevel ? levels.find((l) => l.guid === st.topLevel) : levels[i + 1];
   if (i >= 0 && top && top.elevation > levels[i].elevation + 100) return { height: top.elevation - levels[i].elevation, top };
@@ -248,16 +368,14 @@ function writeStair(w, st, ctx = {}) {
   const floors = top ? floorsOf(w, top.id) : [];
   const L = stairLayout({ ...st, height });
   if (L.error) return false;
-  const key = shapeKey(st.kind, st.turn, st.start, st.angle, st.width, height, st.riserMax, st.tread, st.split, st.gap, st.railings, st.railHeight, st.well, floors.map((f) => [f.id, f.thickness, f.offset]), ...(st.kind === 'spiral' ? [st.post] : []));
+  const key = shapeKey(st.kind, st.turn, st.start, st.angle, st.width, height, st.riserMax, st.tread, st.split, st.gap, st.railings, st.railHeight, st.well, floors.map((f) => [f.id, f.thickness, f.offset]), ...(st.kind === 'spiral' ? [st.post] : []), ...(st.kind === 'curved' ? [st.through, st.end, st.land] : []), ...(st.built && st.built !== 'solid' && st.kind !== 'spiral' ? [st.built, st.plate, st.wallSide, st.embed] : []));
   if (st.key === key && st.parts.length) return false;
   if (st.parts.length) w.dropProduct(st.parts);
-  const oldWells = wellsOf(w, st.guid);
-  if (oldWells.length) w.dropProduct(oldWells);
   const stLine = w.api.GetLine(w.mid, st.storey, false);
   const place = () => w.placeAt(stLine.ObjectPlacement.value, 0, 0, 0, 0);
   const wood = w.surfaceStyle(tr('res.style.stair'), [0.72, 0.58, 0.42], 0);
   const parts = [];
-  const blocks = (treads) => treads.map((t) => { const it = w.extrude(w.profile(t.poly), t.z - L.riser, L.riser); w.styleItem(it, wood); return it; });
+  const blocks = (treads) => treads.flatMap((t) => (t.solids || [{ poly: t.poly, z0: t.z - L.riser, h: L.riser }]).map((b) => { const it = w.extrude(w.profile(b.poly), b.z0, b.h); w.styleItem(it, wood); return it; }));
   let fi = 0;
   for (const pc of L.pieces) {
     if (pc.kind === 'post') {
@@ -274,15 +392,14 @@ function writeStair(w, st, ctx = {}) {
     if (pc.kind === 'landing') {
       const nm = w.L(tr('res.st.landing'));
       const id = w.make('IFCSLAB', w.guid(), w.ownerHistory(), nm, null, nm, w.H(place()), null, null, ...(w.v4 ? ['LANDING'] : ['LANDING']));
-      const it = w.extrude(w.profile(pc.poly), pc.z - Math.max(L.riser, 150), Math.max(L.riser, 150));
-      w.styleItem(it, wood);
-      w.setShape(id, [w.rep('body', 'Body', 'SweptSolid', [it])]);
+      const its = (pc.solids || [{ poly: pc.poly, z0: pc.z - Math.max(L.riser, 150), h: Math.max(L.riser, 150) }]).map((b) => { const it = w.extrude(w.profile(b.poly), b.z0, b.h); w.styleItem(it, wood); return it; });
+      w.setShape(id, [w.rep('body', 'Body', 'SweptSolid', its)]);
       parts.push(id);
       continue;
     }
     const winder = pc.kind === 'winders', nm = w.L(tr(winder ? 'res.st.winders' : 'res.st.flight', { n: ++fi }));
     const nT = pc.treads.length;
-    const extra = w.v4 ? [nT + 1, nT, round(w.u(L.riser)), round(w.u(L.tread)), winder ? 'WINDER' : pc.spiral ? 'SPIRAL' : 'STRAIGHT'] : [nT + 1, nT, round(w.u(L.riser)), round(w.u(L.tread))];
+    const extra = w.v4 ? [nT + 1, nT, round(w.u(L.riser)), round(w.u(L.tread)), winder ? 'WINDER' : pc.spiral ? 'SPIRAL' : pc.curved ? 'CURVED' : 'STRAIGHT'] : [nT + 1, nT, round(w.u(L.riser)), round(w.u(L.tread))];
     const id = w.make('IFCSTAIRFLIGHT', w.guid(), w.ownerHistory(), nm, null, nm, w.H(place()), null, null, ...extra);
     w.setShape(id, [w.rep('body', 'Body', 'SweptSolid', blocks(pc.treads))]);
     parts.push(id);
@@ -305,52 +422,58 @@ function writeStair(w, st, ctx = {}) {
   for (const rid of ids(w.api, w.mid, 'IFCRELAGGREGATES')) { const x = w.api.GetLine(w.mid, rid, false); if (x.RelatingObject?.value === st.id) { rel = rid; break; } }
   if (rel) { const x = w.touch(rel); x.RelatedObjects = parts.map((p) => w.H(p)); w.write(x); }
   else if (parts.length) w.make('IFCRELAGGREGATES', w.guid(), w.ownerHistory(), null, null, w.H(st.id), parts.map((p) => w.H(p)));
-  // the stairwell: where the floor above leaves less than the headroom over the steps
-  if (st.well && top && floors.length) {
-    const M = mul4(inv4(w.storeyWorld(top.id)), w.storeyWorld(st.storey));
-    const polys = [];
-    for (const f of floors) {
-      const under = height + f.offset - f.thickness;   // the floor's underside over the bottom level
-      for (const pc of L.pieces) for (const t of (pc.kind === 'landing' ? [{ poly: pc.poly, z: pc.z }] : pc.treads || [])) if (t.z + (LIM.headroom ?? STAIR_LIMITS.headroom) > under) polys.push(t.poly);   // a spiral's post: none
-    }
-    const loops = polys.length ? planLoops(polys, { snap: 0.5 }).outlines : [];
-    for (const f of floors) for (const lp of loops) {
-      const fl = w.api.GetLine(w.mid, f.id, false);
-      const pts = lp.poly.map(([x, y]) => { const q = apply4(M, x, y, 0); return [q[0], q[1]]; });
-      // the opening sits in the floor's own placement (the level's axes, z = 0 at the level): through its whole thickness
-      const opl = w.make('IFCLOCALPLACEMENT', w.H(fl.ObjectPlacement.value), w.H(w.axis3(0, 0, 0, 0)));
-      const g = w.guid(), nm = w.L(tr('res.st.well'));
-      const oid = w.make('IFCOPENINGELEMENT', g, w.ownerHistory(), nm, null, null, w.H(opl), null, null, ...(w.v4 ? ['OPENING'] : []));
-      w.setShape(oid, [w.rep('body', 'Body', 'SweptSolid', [w.extrude(w.profile(pts), f.offset - f.thickness - 10, f.thickness + 20)])]);
-      w.make('IFCRELVOIDSELEMENT', w.guid(), w.ownerHistory(), null, null, w.H(f.id), w.H(oid));
-      w.upsertPset(oid, WELL_PSET, [['Stair', 'IFCIDENTIFIER', st.guid]]);
-    }
-  }
+  // the stairwell: where a floor above leaves less than the headroom over the steps (headroom-cut.js, 0.12.1 DOME.20: both kinds of floor)
+  cutStair(w, st, L, top, levels, floorsAbove(w, levels));
   w.upsertPset(st.id, 'Pset_StairCommon', [['NumberOfRiser', 'IFCCOUNTMEASURE', L.n], ['NumberOfTreads', 'IFCCOUNTMEASURE', L.treads], ['RiserHeight', 'IFCPOSITIVELENGTHMEASURE', round(w.u(L.riser))], ['TreadLength', 'IFCPOSITIVELENGTHMEASURE', round(w.u(L.tread))], ['RequiredHeadroom', 'IFCPOSITIVELENGTHMEASURE', round(w.u(STAIR_LIMITS.headroom))]]);
   const failed = Object.entries(L.checks).filter(([, ok]) => !ok).map(([k]) => k);
   w.upsertPset(st.id, STAIR_PSET, [['ShapeKey', 'IFCIDENTIFIER', key], ['Risers', 'IFCINTEGER', L.n], ['RiserUsed', 'IFCPOSITIVELENGTHMEASURE', round(w.u(L.riser))], ['Checks', 'IFCLABEL', failed.length ? failed.join(',') : 'ok'], ['RailLength', 'IFCLENGTHMEASURE', round(w.u(railLen))], ['Balusters', 'IFCINTEGER', balusters]]);
   if (w.v4) { const l = w.touch(st.id); l.PredefinedType = IFC_TYPE[st.kind]; w.write(l); }
   return true;
 }
+/** The stair's openings in the floors of the level it arrives at, made, kept or taken away (0.12.1 DOME.20). */
+export function cutStair(w, st, L, top, levels, floors, known = null) {
+  const headroom = LIM.headroom ?? STAIR_LIMITS.headroom;
+  const surface = (zMin) => {
+    const polys = [];
+    for (const pc of L.pieces) for (const t of (pc.kind === 'landing' ? [{ poly: pc.poly, z: pc.z }] : pc.treads || [])) if (t.z > zMin) polys.push(t.poly);   // a spiral's post: none
+    return polys.length ? planLoops(polys, { snap: 0.5 }).outlines.map((o) => o.poly) : [];
+  };
+  return syncCut(w, { owner: st.guid, set: WELL_PSET, prop: 'Stair', name: tr('res.st.well'), storey: st.storey, levels, targets: st.well && top ? [top] : [], headroom, surface, floors, known });
+}
+/** 0.12.1 DOME.13: "too few steps for a turn" says what to change: the floors farther apart, or (up a rise) a taller rise. */
+export const stairErrorKey = (error, top) => (error === 'res.err.stairshort' && top === 'rise' ? 'res.err.stairshort.rise' : error);
 const op = (fn) => (ed) => new ModelWriter(ed.W, ed.api, ed.mid).run(fn);
 const fail = (key) => { throw Object.assign(new Error(key), { key }); };
 function rowsOf(w, s) {
   const L = (k, v) => [k, 'IFCLENGTHMEASURE', round(w.u(v || 0))];
   return [['Kind', 'IFCLABEL', s.kind], ['Turn', 'IFCLABEL', s.turn], L('StartX', s.start[0]), L('StartY', s.start[1]), ['Angle', 'IFCREAL', round(s.angle || 0, 6)], L('Width', s.width), L('Height', s.fixedHeight || 0),
     L('RiserMax', s.riserMax), L('Tread', s.tread), ['Split', 'IFCREAL', round(s.split, 4)], L('Gap', s.gap), ['Railings', 'IFCLABEL', s.railings], L('RailHeight', s.railHeight), ['Well', 'IFCBOOLEAN', !!s.well], ['TopLevel', 'IFCIDENTIFIER', s.topLevel || ''],
-    ...(s.kind === 'spiral' ? [L('Post', s.post || SPIRAL_DEFAULTS.post)] : [])];
+    ...(s.kind === 'spiral' ? [L('Post', s.post || SPIRAL_DEFAULTS.post)] : []),
+    ...(s.kind === 'curved' ? [L('ThroughX', s.through[0]), L('ThroughY', s.through[1]), L('EndX', s.end[0]), L('EndY', s.end[1]), ['Land', 'IFCINTEGER', s.land || 0]] : []),
+    ['Built', 'IFCLABEL', s.kind !== 'spiral' && BUILT_AS.includes(s.built) ? s.built : 'solid'], ...(s.built && s.built !== 'solid' ? [L('Plate', s.plate), ['WallSide', 'IFCLABEL', s.wallSide === 'right' ? 'right' : 'left'], L('Embed', s.embed)] : []),
+    ['Top', 'IFCLABEL', s.top === 'rise' ? 'rise' : 'level'], ...(s.top === 'rise' ? [L('Rise', s.rise)] : [])];   // written always: a set is updated by name, so "level" must replace "rise"
 }
 function check(s) {
   if (!STAIR_KINDS.includes(s.kind)) fail('res.err.stairkind');
-  if (!(s.width >= 500 && s.width <= 5000)) fail('res.err.stairwidth');
-  if (!(s.riserMax >= 100 && s.riserMax <= 300) || !(s.tread >= 150 && s.tread <= 600)) fail('res.err.stairsize');
+  // 0.10 BK.73: only what cannot be built is refused (no width, a riser or tread under 10 mm); a stair outside the usual sizes
+  // (500 mm to 5 m wide, risers 100 to 300, treads 150 to 600) is made as asked, with a warning in Problems (draw-advice.js)
+  if (!(s.width >= FLOOR && s.width <= CEIL)) fail('res.err.stairwidth');
+  if (!(s.riserMax >= FLOOR && s.riserMax <= CEIL) || !(s.tread >= FLOOR && s.tread <= CEIL)) fail('res.err.stairsize');
+  advise('stair', stairAdvice(s), s.guid ? { id: s.guid, label: 'Stair' } : null);   // i18n-ignore: an IFC name
   if (!(s.split > 0 && s.split < 1)) fail('res.err.stairsize');
-  if (s.kind === 'spiral' && !(s.post >= 40 && s.post <= 400 && s.tread >= 100)) fail('comforts.err.spiral');
+  if (s.top === 'rise') { if (!(s.rise > 0)) fail('res.err.stairrise'); if (s.rise < 100) fail('res.err.stairrise.small'); }   // 0.12.1 DOME.13
+  if (s.kind === 'curved' && !(Array.isArray(s.through) && Array.isArray(s.end) && s.through.every(Number.isFinite) && s.end.every(Number.isFinite))) fail('res.err.curvedpts');
+  if (s.kind === 'spiral' && !(s.post >= FLOOR && s.post <= CEIL)) fail('comforts.err.spiral');   // 0.10 BK.73: a post 40 to 400 mm and treads 100 mm are advice; the wedges are valid for any post
+  if (s.kind === 'spiral') advise('spiral', spiralAdvice(s), s.guid ? { id: s.guid, label: 'Stair' } : null);   // i18n-ignore: an IFC name
 }
 export function placeStair(spec) {
+  return op((w) => writeStairNew(w, spec));
+}
+/** The writer-level body of placeStair (0.12.1 DOME.13: an add-on writes its steps inside its own model.write). */
+export function writeStairNew(w, spec) {
   // a spiral stair takes its own labelled defaults for what the spec leaves out (taller risers, shallower treads, 30" wide)
-  const s = { ...STAIR_DEFAULTS, ...(spec.kind === 'spiral' ? SPIRAL_DEFAULTS : {}), angle: 0, fixedHeight: 0, topLevel: '', ...spec, start: [spec.start[0], spec.start[1]] };
-  return op((w) => {
+  const s = { ...STAIR_DEFAULTS, ...(spec.kind === 'spiral' ? SPIRAL_DEFAULTS : {}), angle: 0, fixedHeight: 0, topLevel: '', top: 'level', rise: 0, ...spec, start: [spec.start[0], spec.start[1]] };
+  {
     check(s);
     if (!s.guid) s.guid = val(w.guid());
     const storey = w.byGuid(s.level);
@@ -358,7 +481,7 @@ export function placeStair(spec) {
     const st = { ...s, storey, id: null, key: '', parts: [] };
     const levels = readLevels(w);
     const L = stairLayout({ ...s, height: stairHeight(w, st, levels).height });
-    if (L.error) fail(L.error);
+    if (L.error) fail(stairErrorKey(L.error, s.top));
     const sl = w.api.GetLine(w.mid, storey, false);
     const nm = w.L(tr('res.stair'));
     const id = w.make('IFCSTAIR', s.guid, w.ownerHistory(), nm, null, nm, w.H(w.placeAt(sl.ObjectPlacement.value, 0, 0, 0, 0)), null, null, ...(w.v4 ? [IFC_TYPE[s.kind]] : ['NOTDEFINED']));
@@ -367,32 +490,71 @@ export function placeStair(spec) {
     w.upsertPset(id, STAIR_PSET, rowsOf(w, s));
     writeStair(w, { ...st, id }, { levels });
     return { id, ids: [id], made: new Map([[s.guid, id]]) };
-  });
+  }
+}
+/** The arc a stair turned into a curved one starts as: walk-line radius 1.8 m, 120°, leaving along the stair's angle on its turn side. */
+export function defaultArc(st) {
+  const a = (st.angle || 0) * Math.PI / 180, dir = st.turn === 'right' ? -1 : 1, R = 1800;
+  const c = [st.start[0] - Math.sin(a) * dir * R, st.start[1] + Math.cos(a) * dir * R], a0 = Math.atan2(st.start[1] - c[1], st.start[0] - c[0]);
+  const pt = (k) => [Math.round(c[0] + R * Math.cos(a0 + dir * k * Math.PI / 3)), Math.round(c[1] + R * Math.sin(a0 + dir * k * Math.PI / 3))];
+  return { through: pt(1), end: pt(2) };
 }
 export function changeStair(guid, ch) {
-  return op((w) => {
-    const st = readStairs(w).find((x) => x.guid === guid);
-    if (!st) fail('model.err.gone');
-    const nx = { ...st };
-    for (const k of ['kind', 'turn', 'railings']) if (ch[k]) nx[k] = ch[k];
-    if (ch.kind === 'spiral' && st.kind !== 'spiral') Object.assign(nx, SPIRAL_DEFAULTS);   // 0.6 round 2: a stair turned into a spiral takes its defaults
-    else if (ch.kind && ch.kind !== 'spiral' && st.kind === 'spiral') Object.assign(nx, { riserMax: STAIR_DEFAULTS.riserMax, tread: STAIR_DEFAULTS.tread, width: STAIR_DEFAULTS.width });
-    for (const k of ['width', 'riserMax', 'tread', 'split', 'gap', 'railHeight', 'angle', 'post']) if (Number.isFinite(ch[k])) nx[k] = ch[k];
-    if (Array.isArray(ch.start)) nx.start = ch.start.slice();
-    if (typeof ch.well === 'boolean') nx.well = ch.well;
-    check(nx);
-    const L = stairLayout({ ...nx, height: stairHeight(w, nx).height });
-    if (L.error) fail(L.error);
-    w.upsertPset(st.id, STAIR_PSET, rowsOf(w, nx));
-    writeStair(w, { ...nx, key: '' });
-    return { id: st.id, ids: [st.id] };
-  });
+  return op((w) => changeStairIn(w, guid, ch));
+}
+/** The writer-level body of changeStair (0.14 MW.219: several stairs refitted inside one model.write, one undo step). */
+export function changeStairIn(w, guid, ch) {
+  pinGuardGuid(w, guid);
+  const st = readStairs(w).find((x) => x.guid === guid);
+  if (!st) fail('model.err.gone');
+  const nx = { ...st };
+  for (const k of ['kind', 'turn', 'railings']) if (ch[k]) nx[k] = ch[k];
+  if (ch.kind === 'spiral' && st.kind !== 'spiral') Object.assign(nx, SPIRAL_DEFAULTS);   // 0.6 round 2: a stair turned into a spiral takes its defaults
+  else if (ch.kind && ch.kind !== 'spiral' && st.kind === 'spiral') Object.assign(nx, { riserMax: STAIR_DEFAULTS.riserMax, tread: STAIR_DEFAULTS.tread, width: STAIR_DEFAULTS.width });
+  for (const k of ['width', 'riserMax', 'tread', 'split', 'gap', 'railHeight', 'angle', 'post']) if (Number.isFinite(ch[k])) nx[k] = ch[k];
+  if (Array.isArray(ch.start)) nx.start = ch.start.slice();
+  if (Array.isArray(ch.through)) nx.through = ch.through.slice();
+  if (Array.isArray(ch.end)) nx.end = ch.end.slice();
+  if (Number.isFinite(ch.land)) nx.land = Math.max(0, Math.round(ch.land));
+  if (BUILT_AS.includes(ch.built)) { nx.built = ch.built; if (!(ch.plate > 0) && ch.built !== st.built) nx.plate = 0; }   // a new mode takes its own thickness unless one is given
+  if (ch.wallSide === 'left' || ch.wallSide === 'right') nx.wallSide = ch.wallSide;
+  if (Number.isFinite(ch.plate) && ch.plate >= 0) nx.plate = ch.plate;
+  if (Number.isFinite(ch.embed) && ch.embed >= 0) nx.embed = ch.embed;
+  if (nx.kind === 'spiral') nx.built = 'solid';
+  if (typeof ch.well === 'boolean') nx.well = ch.well;
+  if (ch.top === 'level' || ch.top === 'rise') nx.top = ch.top;   // 0.12.1 DOME.13
+  if (Number.isFinite(ch.rise)) nx.rise = ch.rise;
+  if (typeof ch.topLevel === 'string') nx.topLevel = ch.topLevel;   // MW.515: the level a stair runs up to (a drag in an elevation or a section)
+  if (nx.kind === 'curved' && !(nx.through && nx.end)) Object.assign(nx, defaultArc(nx));   // a stair turned into a curved one starts as a 120° arc along its own direction
+  check(nx);
+  const L = stairLayout({ ...nx, height: stairHeight(w, nx).height });
+  if (L.error) fail(stairErrorKey(L.error, nx.top));
+  w.upsertPset(st.id, STAIR_PSET, rowsOf(w, nx));
+  writeStair(w, { ...nx, key: '' });
+  return { id: st.id, ids: [st.id] };
+}
+/** Turn or mirror a stair (f = xform.js), or make a turned / mirrored copy under newGuid (model-xform.js). A mirrored stair goes up the
+ *  mirrored way: its turn and its railing side swap. → { id, guid } */
+export function xformStairIn(w, guid, f, newGuid = null) {
+  const st = readStairs(w).find((x) => x.guid === guid);
+  if (!st) fail('model.err.gone');
+  const nx = { ...st, start: f.pt(st.start), angle: f.ang(st.angle || 0), ...(st.kind === 'curved' ? { through: f.pt(st.through), end: f.pt(st.end) } : {}) };
+  if (f.flip) { nx.wallSide = st.wallSide === 'right' ? 'left' : 'right'; nx.turn = st.turn === 'right' ? 'left' : 'right'; nx.railings = st.railings === 'left' ? 'right' : st.railings === 'right' ? 'left' : st.railings; }
+  if (newGuid) {
+    const spec = { level: w.guidOf(st.storey), guid: newGuid };
+    for (const k of ['kind', 'turn', 'start', 'angle', 'width', 'riserMax', 'tread', 'split', 'gap', 'railings', 'railHeight', 'well', 'fixedHeight', 'topLevel', 'top', 'rise', 'post', 'through', 'end', 'land', 'built', 'plate', 'wallSide', 'embed']) spec[k] = nx[k];
+    const r = writeStairNew(w, spec);
+    return { id: r.id, guid: newGuid };
+  }
+  w.upsertPset(st.id, STAIR_PSET, rowsOf(w, nx));
+  writeStair(w, { ...nx, key: '' });
+  return { id: st.id, guid };
 }
 /** Move a stair by (dx, dy) in its level's plan, inside a writer that is already running (model-modify.js): start point shifts, geometry is made again. */
 export function moveStairIn(w, guid, dx, dy) {
   const st = readStairs(w).find((x) => x.guid === guid);
   if (!st) fail('model.err.gone');
-  const nx = { ...st, start: [st.start[0] + dx, st.start[1] + dy] };
+  const nx = { ...st, start: [st.start[0] + dx, st.start[1] + dy], ...(st.kind === 'curved' ? { through: [st.through[0] + dx, st.through[1] + dy], end: [st.end[0] + dx, st.end[1] + dy] } : {}) };
   w.upsertPset(st.id, STAIR_PSET, rowsOf(w, nx));
   writeStair(w, { ...nx, key: '' });
   return st.id;
@@ -411,7 +573,7 @@ export function syncStairs(w, storey, ctx = {}) {
   const levels = ctx.levels || readLevels(w);
   for (const st of readStairs(w)) {
     const i = levels.findIndex((l) => l.id === st.storey);
-    const top = st.topLevel ? levels.find((l) => l.guid === st.topLevel) : levels[i + 1];
+    const top = st.top === 'rise' ? null : st.topLevel ? levels.find((l) => l.guid === st.topLevel) : levels[i + 1];   // 0.12.1 DOME.13: up a rise follows no level
     if (st.storey !== storey && top?.id !== storey) continue;
     if (writeStair(w, st, { levels })) n++;
   }

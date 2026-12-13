@@ -6,9 +6,9 @@
  *
  *   api = { ...sharedApi (ui.toolbarGroup, ui.panelSection, ui.settingsSection, files.importer / exporter),
  *           commands: { add, option, has, run }, toolbar: { group, menuItem }, props: { section },
- *           doc, engine, print, selection, select, redraw, drawing: { afterChange }, data: { get, set },
+ *           doc, engine, print, selection, select, onSelection(fn) → stop, zoomTo({min,max}), redraw, drawing: { afterChange }, data: { get, set },
  *           objects: { define, create, update, is, kindOf, dataOf, refresh },
- *           solids: { set, remove, apply, keys } (0.5, cad-mep: solids on the 3D tab kept in step with the drawing) }
+ *           solids: { set, remove, apply, keys, mesh } (0.5, cad-mep: solids on the 3D tab kept in step with the drawing) }
  * Everything an add-on registers is taken away again when it is switched off (api.onDeactivate).
  *
  * DOM-free except the toolbar/menu parts, which do nothing without a document: bin/test-cadcraft-addons.mjs runs it in Node
@@ -24,8 +24,12 @@ import { installTrust, bundledOnly, NO_PACKAGES } from './trust.js';
 import { meshDef, softenEdges } from '../m3d/model.js';
 import { translation } from '../m3d/vec.js';
 import { t } from '../i18n.js';
+import { makeToolHub, makeToolsApi } from './tool-hub.js';   // 1.6 (AC.23): assistant tools from add-ons, one implementation with BimCraft (canonical public_html/assets/js/addons-tool-hub.js)
+import { defaults as currentDefaults, setDefaults, defaultsChanged } from '../defaults-hook.js';   // 0.10 DP.1
+import { hostRegistryApi } from '../addon-registry.js';   // 1.7 (0.14 SZ.7): api.symbols.register, api.services.provide / get
 
-export const CADCRAFT_API_VERSION = '1.4';   // 1.3 (0.8): api.problems (ADDONS-SPEC §5.3); 1.4 (0.8 REG.1 step 4): api.rules, api.model, api.ui.panelTab (addons.js)
+export const GRANTS_KEY = 'cadcraft.addonToolGrants';
+export const CADCRAFT_API_VERSION = '1.7';   // 1.7 (0.14 SZ.7): api.symbols.register (a symbol set the core's text diagrams draw) and api.services.provide / get (one add-on offers a named thing to another, never a path into its folder; addon-registry.js); 1.6 (AC.23): api.tools.add / granted, assistant tools behind a grant the person gives per add-on (ADDONS-SPEC § 11); 1.5 (0.10 DP.1, bk-defaults-10): api.defaults.provide / changed (defaults-hook.js: what a new drawing starts with); 1.3 (0.8): api.problems (ADDONS-SPEC §5.3); 1.4 (0.8 REG.1 step 4): api.rules, api.model, api.ui.panelTab (addons.js)
 
 const SAFE_ID = /^[a-z0-9][a-z0-9-]{0,40}$/;
 const hasDom = () => typeof document !== 'undefined';
@@ -217,6 +221,29 @@ export function makeCadcraftApi(base, addon, ctx) {
       });
       return out;
     },
+    /**
+     * MW.639 (read only, no permission beyond reading the drawing): the triangles of the 3D tab, in DRAWING units, Z up.
+     * mesh({ picked }) → Promise<{ positions: Float32Array (9 numbers per triangle), count, units: millimetres per drawing unit, picked: number | null }>.
+     * picked absent/false = every solid, mesh and other program's solid that shows; picked = true = the placements picked on the 3D tab;
+     * picked = [placement ids] = those placements (solids from other programs have no id: only in "all").
+     */
+    async mesh({ picked = false } = {}, doc = ctx.doc) {
+      const M3 = doc?.model3d, k = M3 ? M3.k : 1;
+      const mm = { '': 1, inches: 25.4, feet: 304.8, millimeters: 1, centimeters: 10, meters: 1000, yards: 914.4 }[String(doc?.meta?.units || '')] ?? 1;
+      let ids = null;
+      if (picked === true) ids = (ctx.host?.ws3d?.th?.sel || []).filter((s) => s.t === 'i' && !(ctx.host.ws3d.th.path || []).length).map((s) => s.id);
+      else if (Array.isArray(picked)) ids = picked;
+      const parts = [];
+      if (M3 && !M3.empty) { const io = await import('../m3d/io.js'); parts.push(io.placementPositions(M3, ids)); }
+      if (!ids && doc?.solids?.length) {
+        const [ex, cc] = await Promise.all([import('../acis-export.js'), import('../acis/index.js')]);
+        for (const m of ex.solidTriangles(doc, cc, k)) { const a = new Float32Array(m.idx.length * 3); m.idx.forEach((v, i) => { a[3 * i] = m.pos[3 * v]; a[3 * i + 1] = m.pos[3 * v + 1]; a[3 * i + 2] = m.pos[3 * v + 2]; }); parts.push(a); }
+      }
+      const n = parts.reduce((s, a) => s + a.length, 0), positions = new Float32Array(n);
+      let o = 0;
+      for (const a of parts) { for (let i = 0; i < a.length; i++) positions[o + i] = a[i] / k; o += a.length; }   // meters → drawing units
+      return { positions, count: n / 9, units: mm, picked: ids ? ids.length : null };
+    },
     /** The keys of this add-on's solids in the drawing. */
     keys(doc = ctx.doc) {
       const M = doc?.model3d;
@@ -226,8 +253,23 @@ export function makeCadcraftApi(base, addon, ctx) {
     },
   };
 
+  /** 1.5 (0.10 DP.1): the person's defaults for new drawings (defaults-hook.js); one add-on at a time, removed when it is switched off. */
+  const defaultsApi = {
+    provide(provider) {
+      if (!provider || typeof provider !== 'object' || typeof provider.get !== 'function') throw new Error('defaults.provide: (provider with get(id, ctx))');   // i18n-ignore (developer assertion for add-on code)
+      setDefaults(provider);
+      const off = () => { if (currentDefaults() === provider) setDefaults(null); };
+      track(off);
+      return off;
+    },
+    changed() { defaultsChanged(); },
+  };
+
   return {
     ...shared,
+    defaults: defaultsApi,
+    ...hostRegistryApi(track),
+    tools: makeToolsApi({ id: addon.id, toolHub: ctx.toolHub || makeToolHub({ grantsKey: GRANTS_KEY }), track }),
     ui,
     commands,
     toolbar,
@@ -241,6 +283,23 @@ export function makeCadcraftApi(base, addon, ctx) {
     print: (s) => ctx.print?.(String(s)),
     selection: () => [...(ctx.host?.selection || [])],
     select: (ids) => ctx.host?.setSelection?.(new Set(ids)),
+    /** fn(ids) with a copy of the selected ids after each change; → a function that stops it. Gone when the add-on is removed or switched off. */
+    onSelection(fn) {
+      if (typeof fn !== 'function') throw new Error('onSelection: a function');   // i18n-ignore (developer error)
+      if (typeof ctx.host?.onSelectionChange !== 'function') return () => {};
+      const h = () => { try { fn([...(ctx.host.selection || [])]); } catch (err) { console.warn('add-on selection listener:', err); } };   // i18n-ignore (developer message)
+      const off = ctx.host.onSelectionChange(h);
+      let gone = false;
+      const remove = () => { if (gone) return; gone = true; if (typeof off === 'function') off(); };
+      track(remove);
+      return remove;
+    },
+    /** Zoom the view to a box { min: {x, y}, max: {x, y} } in drawing units. */
+    zoomTo(box) {
+      const ok = (p) => p && Number.isFinite(p.x) && Number.isFinite(p.y);
+      if (!box || !ok(box.min) || !ok(box.max)) throw new Error('zoomTo: a box { min: {x, y}, max: {x, y} } with finite numbers');   // i18n-ignore (developer error)
+      ctx.host?.zoomWindow?.({ x: box.min.x, y: box.min.y }, { x: box.max.x, y: box.max.y });
+    },
     redraw: () => ctx.redraw?.(),
   };
 }
@@ -330,8 +389,12 @@ export async function startAddons(ctx) {
   if (!ctx.verify) installTrust(AddonLoader);   // installed packages load only with getcadcraft.com's signature (A.8)
   else AddonLoader.verify = ctx.verify;          // tests
   const loader = new AddonLoader(opts);
+  // 1.6 (AC.23): add-on assistant tools reach host.control (ctx.control) only with the person's grant for that add-on and version (Settings › Add-ons)
+  const grantStorage = ctx.grantStorage !== undefined ? ctx.grantStorage : (() => { try { return globalThis.localStorage || null; } catch { return null; } })();
+  full.toolHub = makeToolHub({ control: ctx.control || null, storage: grantStorage, grantsKey: GRANTS_KEY, info: (aid) => { const e = loader.list().find((x) => x.id === aid && (x.state === 'active' || x.state === 'ready')); return e ? { name: e.name, version: e.version, signed: e.reason !== 'unsigned-dev' } : null; } });
   const api = {
-    ...hostApi(registry),   // rules(), onRules(), setModelHost(), modelChanged() (add-on API 1.4)
+    ...hostApi(registry),
+    toolHub: full.toolHub,   // Settings › Add-ons lists, grants and revokes add-on assistant tools through it   // rules(), onRules(), setModelHost(), modelChanged() (add-on API 1.4)
     loader,
     kinds,
     list: () => loader.list(),
@@ -354,6 +417,8 @@ export async function startAddons(ctx) {
   api.setModelHost({ current: () => ({ name: String(ctx.doc.meta?.name || 'Drawing1') }), read: (fn) => fn(ctx.doc) });
   if (typeof ctx.doc.on === 'function') ctx.doc.on((kind) => api.modelChanged(kind));
   if (typeof window !== 'undefined' && !ctx.noGlobal) window.ccAddons = api;
+  loader.on(() => full.toolHub.refresh());   // a granted add-on's tools once it is active (its tools.add ran while it was still starting), and gone when it is switched off
   await loader.start();
+  full.toolHub.refresh();
   return api;
 }

@@ -23,6 +23,7 @@ import { loadPacks, listPacks, setActivePacks, activeIds, listedIds, setMode, mo
 import { pinStatus, keepPins, ruleSource, reportMarkdown } from './report.js';
 import * as LIB from './library.js';
 import { ruleBounds, LEVELS } from './regs.js';
+import { makeLocal } from './local.js';   // BK.67/156/157: what the apps read from a pack's process, submission, conventions and notes
 
 const UPLOAD_MAX = 256 * 1024;   // a pack is a few kB; anything this big is not one
 
@@ -83,20 +84,14 @@ const CSS = `
 .rg-msg ul { margin: .25rem 0 0; padding-left: 1.25rem; }
 .rg-remove { justify-self: start; }
 .rg-filter { display: grid; gap: .5rem; }
-.rg-filter input[type=search] { width: 100%; padding: .375rem .5rem; border: 1px solid var(--line); border-radius: var(--radius, 2px); background: var(--sheet); color: var(--ink); font: inherit; font-size: .875rem; }
-.rg-filter input[type=search]::placeholder { color: var(--placeholder, var(--ink-2)); }
+.rg-filter input[type=search] { width: 100%; }
 .rg-trades { display: flex; flex-wrap: wrap; gap: .25rem; margin: 0; padding: 0; border: 0; }
 .rg-trades { align-items: center; }
 .rg-trades-l { margin-right: .25rem; font-size: .8125rem; color: var(--ink-2); }
 .rg-detail-lean > .rg-state, .rg-detail-lean > .rg-meta { display: none; }
-.rg-trades button { min-height: 1.75rem; padding: 0 .625rem; border: 1px solid var(--line); border-radius: var(--radius, 2px); background: none; color: var(--ink); font: inherit; font-size: .8125rem; cursor: pointer; }
-.rg-trades button[aria-pressed=true] { border-color: var(--action); background: var(--action); color: var(--on-action, #fff); }
-.rg-trades button:focus-visible, .rg-filter input:focus-visible { outline: 2px solid var(--action); outline-offset: 1px; }
 .rg-table tbody th { padding: .375rem .5rem .25rem; font-size: .75rem; font-weight: 600; color: var(--ink-2); background: var(--sheet-2, transparent); }
 .rg-group > .rg-row .rg-name { color: var(--ink-2); font-size: .8125rem; font-weight: 600; }
-.rg-filter-compact .rg-trades button { min-height: 1.5rem; padding: 0 .375rem; font-size: .75rem; }
 .rg-filter-compact .rg-trades-l { flex: 1 0 100%; font-size: .75rem; }
-.rg-filter-compact input[type=search] { font-size: .8125rem; }
 .rg-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .rg-count { font-size: .8125rem; color: var(--ink-2); margin: 0; }
 /* the Regulations panel is narrow: names get the room, tags wrap under them */
@@ -164,9 +159,9 @@ export function mountRegsUi(api, host) {
   let fuid = 0;
   const filterBar = (onChange, { compact = false } = {}) => {
     const st = { q: '', trade: '' }, id = 'rg-filter-' + (++fuid);
-    const search = h('input', { type: 'search', id, 'data-regs-filter': true, placeholder: t(compact ? 'regs.f.ph.short' : 'regs.f.ph'), autocomplete: 'off', 'aria-describedby': id + '-n' });
+    const search = h('input', { type: 'search', class: 'field-cc', id, 'data-regs-filter': true, placeholder: t(compact ? 'regs.f.ph.short' : 'regs.f.ph'), autocomplete: 'off', 'aria-describedby': id + '-n' });
     const trades = h('div', { class: 'rg-trades', role: 'group', 'aria-label': t('regs.f.trade'), 'data-regs-trades': true }, h('span', { class: 'rg-trades-l' }, t('regs.f.trade')),
-      ['', ...TRADES.map(([k]) => k).filter((k) => (host.trades || BUILDING_TRADES).includes(k))].map((k) => h('button', { type: 'button', 'data-regs-trade': k, 'aria-pressed': String(k === '') }, t('regs.trade.' + (k || 'all')))));
+      ['', ...TRADES.map(([k]) => k).filter((k) => (host.trades || BUILDING_TRADES).includes(k))].map((k) => h('button', { type: 'button', class: 'btn-line btn-xs-cc', 'data-regs-trade': k, 'aria-pressed': String(k === '') }, t('regs.trade.' + (k || 'all')))));
     const count = h('p', { class: 'rg-count', id: id + '-n', role: 'status', 'data-regs-filter-count': true });
     search.addEventListener('input', () => { st.q = norm(search.value).trim(); onChange(st); });
     trades.addEventListener('click', (ev) => {
@@ -222,7 +217,7 @@ export function mountRegsUi(api, host) {
         say(t('regs.up.ok', { name: r.pack.name }));
       });
 
-      const fmt = (v, unit) => (unit === 'pct' ? pct(v) : unit === 'm2' ? host.areaText(v) : unit === 'count' ? String(Math.round(v)) : unit === 'ratio' ? String(Math.round(v * 100) / 100) : unit === 'r' ? 'R-' + (Math.round(v * 10) / 10) : unit === 'u' ? 'U-' + (Math.round(v * 100) / 100) : host.lenText(v));
+      const fmt = (v, unit) => (unit === 'pct' ? pct(v) : unit === 'm2' ? host.areaText(v) : unit === 'count' ? String(Math.round(v)) : unit === 'deg' ? (Math.round(v * 10) / 10) + '°' : unit === 'ratio' ? String(Math.round(v * 100) / 100) : unit === 'r' ? 'R-' + (Math.round(v * 10) / 10) : unit === 'u' ? 'U-' + (Math.round(v * 100) / 100) : host.lenText(v));
       const limit = (r) => {
         const b = ruleBounds(r);
         if (r.op === 'between') return t('regs.op.between', { a: fmt(b.min, r.unit), b: fmt(b.max, r.unit) });
@@ -258,6 +253,7 @@ export function mountRegsUi(api, host) {
           [t('regs.meta.sourcedate'), p.source && p.source.date],
           [t('regs.meta.checked'), p.source && p.source.checked],
           [t('regs.meta.maker'), p.maker && p.maker.name],
+          [t('regs.meta.also'), (() => { const k = Object.keys((packProfile(p.id) || {}).sections || {}); return k.length ? k.map((x) => t('regs.sec.' + x)).join(', ') : ''; })()],   // BK.67/156/157: what else the pack holds
           [t('regs.meta.base'), p.base ? (listPacks().find((x) => x.id === p.base) || { name: p.base }).name : ''],
           [t('regs.meta.price'), p.price ? h('span', {}, money(p.price), ' · ', h('a', { href: p.price.url, target: '_blank', rel: 'noopener', 'data-regs-buy': p.id }, t('regs.buy'))) : ''],
         ].filter(([, v]) => v);
@@ -270,7 +266,7 @@ export function mountRegsUi(api, host) {
             h('thead', {}, h('tr', {}, h('th', {}, t('regs.col.rule')), h('th', { class: 'rg-nowrap' }, t('regs.col.clause')), h('th', { class: 'rg-nowrap' }, t('regs.col.required')))),
             groups.length > 1 ? groups.map(([k, l]) => h('tbody', { 'data-regs-group': k }, h('tr', {}, h('th', { colspan: 3, scope: 'colgroup' }, t('regs.trade.' + k))), l.map(ruleTr)))
               : h('tbody', {}, rules.map(ruleTr))) : null,
-          p.own ? h('button', { type: 'button', class: 'btn-line btn-sm-cc rg-remove', 'data-regs-remove': p.id }, t('regs.up.remove')) : null);
+          p.own ? h('button', { type: 'button', class: 'btn-line btn-danger btn-sm-cc rg-remove', 'data-regs-remove': p.id }, t('regs.up.remove')) : null);
         const box = h('input', { type: 'checkbox', 'data-regs-on': p.id, checked: ticked });
         return h('li', { class: 'rg-pack', 'data-regs-pack': p.id, 'data-level': p.level },
           h('div', { class: 'rg-row' }, twisty(key, did), h('label', {}, box, h('span', { class: 'rg-name' }, p.name)),
@@ -491,7 +487,7 @@ export function mountRegsUi(api, host) {
   const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   function sheetHtml() {
     const list = profiles(), ctx = host.ctx();
-    const fmtV = (v, unit) => (v === null || v === undefined ? '–' : unit === 'pct' ? pct(v) : unit === 'm2' ? host.areaText(v) : unit === 'count' ? String(Math.round(v)) : unit === 'ratio' ? String(Math.round(v * 100) / 100) : unit === 'r' ? 'R-' + (Math.round(v * 10) / 10) : unit === 'u' ? 'U-' + (Math.round(v * 100) / 100) : host.lenText(v));
+    const fmtV = (v, unit) => (v === null || v === undefined ? '–' : unit === 'pct' ? pct(v) : unit === 'm2' ? host.areaText(v) : unit === 'count' ? String(Math.round(v)) : unit === 'deg' ? (Math.round(v * 10) / 10) + '°' : unit === 'ratio' ? String(Math.round(v * 100) / 100) : unit === 'r' ? 'R-' + (Math.round(v * 10) / 10) : unit === 'u' ? 'U-' + (Math.round(v * 100) / 100) : host.lenText(v));
     const limitTxt = (r) => (r.op === 'between' ? t('regs.op.between', { a: fmtV(r.req[0], r.unit), b: fmtV(r.req[1], r.unit) }) : t(r.op === '<=' ? 'regs.op.max' : 'regs.op.min', { v: fmtV(r.req, r.unit) }));
     const file = host.modelName() || '';
     const codes = list.flatMap((p) => (p.parts || [p])).map((p) => '<tr><td>' + p.chain.map((c) => esc(c.name)).join('<br>↳ ') + '</td><td>' + esc(p.chain.map((c) => c.edition).filter(Boolean).join(' / '))
@@ -564,6 +560,8 @@ export function mountRegsUi(api, host) {
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   }
   window.ccRegsSheet = () => sheetHtml();   // tests read the sheet without a download
+  window.ccRegsLocal = makeLocal({ list: () => listPacks({ all: true, local: true }), profile: (id) => packProfile(id), active: () => activeIds() });   // the one door for the permit package, the sheet tools and the annotation standard
+  onRegsChange(() => { try { window.dispatchEvent(new Event('cc-regs-local-changed')); } catch (e) { /* no window */ } });
 
   // ---- The Regulations panel (right panel tab): the listed packs, each ticked or not for THIS drawing, opening to its rules
   let panePaint = null;
@@ -585,7 +583,7 @@ export function mountRegsUi(api, host) {
       pdfBtn.hidden = !host.pdf;
       const offers = h('div', { class: 'rg-offers', 'data-regs-p-offers': true });
       const fb = filterBar(() => paint(), { compact: true }), F = fb.state;
-      pane.append(h('div', { class: 'rg-set', style: 'padding:.75rem' }, h('h2', { class: 'rg-h', style: 'font-size:1rem' }, t('regs.p.title')), head, offers, fb.el, tree, modeBox, h('div', { class: 'rg-row', style: 'padding:0;flex-wrap:wrap' }, sheet, pdfBtn, reset, settings)));
+      pane.append(h('div', { class: 'rg-set', style: 'padding:.25rem .5rem' }, head, offers, fb.el, tree, modeBox, h('div', { class: 'rg-row', style: 'padding:0;flex-wrap:wrap' }, sheet, pdfBtn, reset, settings)));
       const current = () => drawing() || { packs: activeIds(), rulesOff: [], mode: null };
       let uid = 0;
       const paint = () => {
@@ -656,7 +654,7 @@ export function mountRegsUi(api, host) {
       paint();
     },
   });
-  const fmtAny = (v, unit) => (unit === 'pct' ? pct(v) : unit === 'm2' ? host.areaText(v) : unit === 'count' ? String(Math.round(v)) : unit === 'ratio' ? String(Math.round(v * 100) / 100) : unit === 'r' ? 'R-' + (Math.round(v * 10) / 10) : unit === 'u' ? 'U-' + (Math.round(v * 100) / 100) : host.lenText(v));
+  const fmtAny = (v, unit) => (unit === 'pct' ? pct(v) : unit === 'm2' ? host.areaText(v) : unit === 'count' ? String(Math.round(v)) : unit === 'deg' ? (Math.round(v * 10) / 10) + '°' : unit === 'ratio' ? String(Math.round(v * 100) / 100) : unit === 'r' ? 'R-' + (Math.round(v * 10) / 10) : unit === 'u' ? 'U-' + (Math.round(v * 100) / 100) : host.lenText(v));
   const limitOf = (r) => { const b = ruleBounds(r); return r.op === 'between' ? t('regs.op.between', { a: fmtAny(b.min, r.unit), b: fmtAny(b.max, r.unit) }) : t(r.op === '<=' ? 'regs.op.max' : 'regs.op.min', { v: fmtAny(r.value, r.unit) }); };
   const stopPanel = onRegsChange(() => panePaint && panePaint());
   api.onDeactivate(stopPanel);

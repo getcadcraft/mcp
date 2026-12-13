@@ -18,6 +18,13 @@
  *   doc.rename('Plans (2).pdf');
  *   await autosave.offer({ onRecover: async (rec) => { … open rec.data, rec.meta … } });   // at start: "Recover your work?"
  *
+ * Journal mode (0.10 PERF.24, writes what changed): `autosave.doc({ name, journal })` with journal = { base(), delta() } in place of
+ * snapshot(). base() → {data, meta?, size?, commit?} is the whole document, written once and again when the changes written
+ * since add up to more than half of it; delta() → null (nothing changed) or {data, meta?, size?, commit?} is only what changed
+ * since the last write. journal.epoch() (optional) names the baseline the changes continue: when it differs from the last write's, a new base is written. commit() is called after the write reached storage (a failed write leaves the changes for the next try).
+ * `load(rec)` then gives {data: base, segments: [delta…]} (lib/history/journal.js `recoverState` folds them). Copies of a
+ * journal are listed under the record app `<app>~j`, so a build without journal mode never offers a base without its changes.
+ *
  * snapshot() returns {data, meta?} (or null = nothing to keep yet). `data` is anything IndexedDB can store: a Blob, an
  * ArrayBuffer/typed array, a string or plain JSON-like objects — the app's own format, whatever it reopens fastest. `meta`
  * is small plain data the app wants back (file name, format, view…). Each app decides what a document is (MarkupCraft:
@@ -47,6 +54,27 @@ export const DEFAULTS = Object.freeze({
   stale: 45000,         // a heartbeat older than this = the session stopped
 });
 const LOCK_PREFIX = 'cc-autosave:';
+
+/** The person's Autosave interval (Settings, Global): seconds after the last change, and at most this long between the first unsaved change
+ *  and its copy. Kept in the shared entry cc-settings-global as asDelay / asMax (whole seconds). Returns {delay, maxWait} in ms, or null when
+ *  nothing valid is stored. Limits: 1 s to 10 min; the longest wait is never shorter than the delay. */
+export const INTERVAL_KEY = 'cc-settings-global';
+export const INTERVAL_LIMITS = Object.freeze({ min: 1, max: 600 });
+export function clampSeconds(n, fallback) {
+  const v = Math.round(Number(n));
+  if (!Number.isFinite(v)) return fallback;
+  return Math.min(INTERVAL_LIMITS.max, Math.max(INTERVAL_LIMITS.min, v));
+}
+export function readInterval(storage = globalThis.localStorage) {
+  let g = null;
+  try { g = JSON.parse(storage.getItem(INTERVAL_KEY) || 'null'); } catch { return null; }
+  if (!g || typeof g !== 'object') return null;
+  const has = (k) => typeof g[k] === 'number' && Number.isFinite(g[k]);
+  if (!has('asDelay') && !has('asMax')) return null;
+  const delay = has('asDelay') ? clampSeconds(g.asDelay, DEFAULTS.delay / 1000) : DEFAULTS.delay / 1000;
+  const maxWait = Math.max(delay, has('asMax') ? clampSeconds(g.asMax, DEFAULTS.maxWait / 1000) : DEFAULTS.maxWait / 1000);
+  return { delay: delay * 1000, maxWait: maxWait * 1000 };
+}
 
 export function newId() {
   const c = globalThis.crypto;
@@ -204,7 +232,21 @@ export class Autosave {
       try { this.store = idbStore(); } catch { this.store = memoryStore(); this.warn('unavailable'); }
     }
     this.started = false;
+    // The Settings value applies unless the page passed its own time (tests, a special caller) or the storage cannot be read.
+    this.followSetting = o.followSetting !== false && typeof o.delay !== 'number' && typeof o.maxWait !== 'number' && !(o.options && ('delay' in o.options || 'maxWait' in o.options));
+    if (this.followSetting) this.applySetting();
     if (o.start !== false) this.start();
+  }
+
+  /** Read the Autosave interval setting now; copies waiting on a timer are timed again, so a change takes effect at once. */
+  applySetting() {
+    let v = null;
+    try { v = readInterval(); } catch { v = null; }
+    const delay = v ? v.delay : DEFAULTS.delay, maxWait = v ? v.maxWait : DEFAULTS.maxWait;
+    if (delay === this.opts.delay && maxWait === this.opts.maxWait) return false;
+    this.opts.delay = delay; this.opts.maxWait = maxWait;
+    for (const d of this.docs.values()) d.retime();
+    return true;
   }
 
   /** Hold this session's lock (or start the heartbeat) and flush on hide. Idempotent. */
@@ -223,6 +265,11 @@ export class Autosave {
       beat();
       this.beatTimer = this.timers.setInterval(beat, this.opts.beat);
     }
+    if (this.followSetting && globalThis.addEventListener) {
+      this.onSetting = (e) => { if (!e || e.type !== 'storage' || e.key === null || e.key === INTERVAL_KEY) this.applySetting(); };
+      globalThis.addEventListener('storage', this.onSetting);          // another tab or app changed it
+      globalThis.addEventListener('cc-autosave-setting', this.onSetting);   // this page's Settings dialog did
+    }
     if (typeof document !== 'undefined' && document.addEventListener) {
       this.onHide = () => { if (document.visibilityState === 'hidden') this.flush(); };
       this.onPageHide = () => { this.flush(); };
@@ -233,6 +280,7 @@ export class Autosave {
 
   /** Stop: release the lock / heartbeat (the copies stay, and become recoverable). Tests and teardown. */
   async stop() {
+    if (this.onSetting && globalThis.removeEventListener) { globalThis.removeEventListener('storage', this.onSetting); globalThis.removeEventListener('cc-autosave-setting', this.onSetting); this.onSetting = null; }
     for (const d of this.docs.values()) d.cancel();
     if (this.beatTimer) this.timers.clearInterval(this.beatTimer);
     if (this.releaseLock) this.releaseLock();
@@ -243,9 +291,9 @@ export class Autosave {
   }
 
   /** A document to keep a recovery copy of. */
-  doc({ id, name = '', snapshot, meta } = {}) {
-    if (typeof snapshot !== 'function') throw new Error('Autosave.doc needs snapshot().');
-    const d = new AutosaveDoc(this, id || newId(), name, snapshot, meta);
+  doc({ id, name = '', snapshot, journal, meta } = {}) {
+    if (typeof snapshot !== 'function' && !(journal && typeof journal.base === 'function' && typeof journal.delta === 'function')) throw new Error('Autosave.doc needs snapshot() or a journal.');
+    const d = new AutosaveDoc(this, id || newId(), name, snapshot, meta, journal);
     this.docs.set(d.id, d);
     return d;
   }
@@ -260,14 +308,14 @@ export class Autosave {
    * copies older than keepDays and beyond keepPerApp, and heartbeats of stopped sessions.
    */
   async orphans() {
-    const all = await this.store.index(this.app);
+    const all = await this.records();
     const live = await liveSessions(this);
     const t = this.now();
     const maxAge = this.opts.keepDays * 86400000;
     const dead = all.filter((r) => !live.has(r.session)).sort((a, b) => b.savedAt - a.savedAt);
     const keep = [], drop = [];
     for (const r of dead) (t - r.savedAt > maxAge || keep.length >= this.opts.keepPerApp ? drop : keep).push(r);
-    for (const r of drop) await this.store.del(r.key).catch(() => {});
+    for (const r of drop) await delRecord(this.store, r).catch(() => {});
     if (!this.locks && !this.alive) {
       for (const b of await this.store.beats(this.app).catch(() => [])) if (!live.has(b.session)) await this.store.delBeat(this.app, b.session).catch(() => {});
     }
@@ -277,15 +325,31 @@ export class Autosave {
   /** One copy with its data (null when it is gone — another tab recovered or discarded it). */
   async load(rec) {
     const key = typeof rec === 'string' ? rec : rec.key;
-    const idx = (await this.store.index(this.app)).find((r) => r.key === key);
+    const idx = (await this.records()).find((r) => r.key === key);
     if (!idx) return null;
-    const data = await this.store.getData(key);
+    const data = idx.journal ? await getBig(this.store, dataKey(idx)) : await this.store.getData(dataKey(idx));
     if (data === undefined) return null;
-    return { ...publicRec(idx), data };
+    const out = { ...publicRec(idx), data };
+    if (idx.journal) {
+      out.segments = [];
+      for (let i = 0; i < (idx.segs || 0); i++) {
+        const seg = await getBig(this.store, segKey(idx, i));
+        if (seg === undefined) break;   // a missing change ends the copy at the last whole state before it
+        out.segments.push(seg);
+      }
+    }
+    return out;
   }
 
+  /** The copies of this app: plain ones and journals (record app `<app>~j`). */
+  async records() { return [...await this.store.index(this.app), ...await this.store.index(this.app + JOURNAL_SUFFIX)]; }
+
   /** Remove a copy (recovered, or discarded by the user). */
-  async discard(rec) { await this.store.del(typeof rec === 'string' ? rec : rec.key); }
+  async discard(rec) {
+    const key = typeof rec === 'string' ? rec : rec.key;
+    const idx = (await this.records()).find((r) => r.key === key);
+    if (idx) await delRecord(this.store, idx); else await this.store.del(key);
+  }
 
   /** Say once per kind of problem (shell message line), and tell the app. */
   warn(code, error, doc) {
@@ -302,29 +366,117 @@ export class Autosave {
    * closes: {recovered, discarded, kept}. No orphans → resolves at once without a dialog.
    * @param {{onRecover: Function, list?: object[], appName?: string}} o
    */
+  /**
+   * The person has started working: an edit was made (AutosaveDoc.changed calls this; the owner, 2026-12-08: "should auto disappear/hide
+   * after new drawing starts"). The page is told once (window event `cc-work-started`; the tour offer leaves on it). A "Recover your work?"
+   * list that is still open closes, the same as "Not now": the copies stay and are offered again next time. Not while one of its copies is
+   * being recovered, nor in the moment after (the app's first write of a recovered drawing is not the person's edit).
+   */
+  workStarted() {
+    if (!this.worked) {
+      this.worked = true;
+      try { if (typeof globalThis.dispatchEvent === 'function' && typeof globalThis.CustomEvent === 'function') globalThis.dispatchEvent(new globalThis.CustomEvent('cc-work-started', { detail: { app: this.app } })); } catch { /* nothing to tell */ }
+    }
+    const o = this.offering;
+    if (!o || !o.dlg.isShown() || o.busy > 0 || this.now() < o.quietUntil) return;
+    o.dlg.closeCard();
+  }
+
   async offer(o = {}) {
     const list = o.list || await this.orphans();
     const result = { recovered: 0, discarded: 0, kept: list.length };
     if (!list.length || typeof document === 'undefined') return result;
     const appName = o.appName || (document.querySelector('[data-app-settings]') || { getAttribute: () => null }).getAttribute('data-app-name') || this.app;
     return new Promise((resolve) => {
-      const dlg = recoverDialog(this, list, appName, o.onRecover, result, () => { result.kept = rowsLeft(); resolve(result); });
+      const dlg = recoverDialog(this, list, appName, o.onRecover, result, () => { this.offering = null; result.kept = rowsLeft(); resolve(result); });
       const rowsLeft = () => dlg.querySelectorAll('[data-autosave-row]').length;
+      this.offering = { dlg, busy: 0, quietUntil: 0 };   // workStarted() reads it
       document.body.appendChild(dlg);
-      dlg.showModal();
-      const first = dlg.querySelector('[data-autosave-recover]');
-      if (first) first.focus();
+      // The list is a card at the corner that does not block the page, in every app (the owner, 2026-12-08): the person can start a drawing or
+      // open a file while it is up, and it leaves at the first edit. It is a plain panel, NOT a <dialog>: the apps hold their keys back while
+      // any dialog[open] is in the page, so a dialog here, even one that does not block, would stop keyboard drawing. It takes no focus.
     });
   }
 }
 
+const JOURNAL_SUFFIX = '~j';
+const JOURNAL_RATIO = 0.5, JOURNAL_MIN = 262144, JOURNAL_MAX_SEGS = 400;   // rewrite the base when the changes written pass half of it (≥ 256 KB), or at 400 changes
+/** Where a record's data lives: a journal's base has a generation, so a new base never mixes with the old changes. */
+const dataKey = (r) => (r.journal ? r.key + '@' + r.gen : r.key);
+const segKey = (r, i) => dataKey(r) + '#' + i;
+
+/**
+ * Big copies in parts (0.12 PERF.79): a journal base or change over SPLIT_AT bytes is stored as several records of about PART_BYTES
+ * (one IndexedDB value past ~130 MB is refused by some browsers). The record at the usual key then holds a small marker
+ * {…head, __parts: n, __field: 'chunks'|'set'} and the parts sit at `<key>~p<i>` (each an array of the field's entries). Copies under
+ * SPLIT_AT are written exactly as before (no marker, no extra keys), and a copy written before this change has no marker, so both read the same way.
+ */
+export const SPLIT_AT = 64 * 1048576, PART_BYTES = 48 * 1048576;
+const partKey = (k, i) => k + '~p' + i;
+/** → null (store whole) or {marker, parts[]}. Only the journal shapes (an array of entries in `chunks` or `set`) are cut. */
+export function splitData(data, size, splitAt = SPLIT_AT, partBytes = PART_BYTES) {
+  if (!(size > splitAt) || !data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const f = Array.isArray(data.chunks) ? 'chunks' : Array.isArray(data.set) ? 'set' : null;
+  if (!f) return null;
+  const parts = [];
+  let cur = [], bytes = 0;
+  for (const e of data[f]) {
+    const b = Array.isArray(e) && typeof e[1] === 'string' ? e[1].length * 2 : sizeOf(e);
+    if (cur.length && bytes + b > partBytes) { parts.push(cur); cur = []; bytes = 0; }
+    cur.push(e); bytes += b;
+  }
+  parts.push(cur);
+  if (parts.length < 2) return null;
+  const marker = { ...data }; delete marker[f];
+  marker.__parts = parts.length; marker.__field = f;
+  return { marker, parts };
+}
+/** Write `data` under `key`, in parts when it is big. → the number of parts (0 = whole). */
+async function putBig(store, key, data, size) {
+  const sp = splitData(data, size);
+  if (!sp) { await store.putData(key, data); return 0; }
+  for (let i = 0; i < sp.parts.length; i++) await store.putData(partKey(key, i), sp.parts[i]);
+  await store.putData(key, sp.marker);   // the marker last: a record with a marker always has its parts
+  return sp.parts.length;
+}
+/** Read what putBig wrote (undefined = gone; a missing part = gone). */
+async function getBig(store, key) {
+  const d = await store.getData(key);
+  if (!d || typeof d !== 'object' || !d.__parts) return d;
+  const out = { ...d }, all = [];
+  for (let i = 0; i < d.__parts; i++) {
+    const part = await store.getData(partKey(key, i));
+    if (part === undefined) return undefined;
+    for (const e of part) all.push(e);
+  }
+  out[d.__field] = all; delete out.__parts; delete out.__field;
+  return out;
+}
+async function delBig(store, key, n) {
+  for (let i = 0; i < (n || 0); i++) await store.del(partKey(key, i)).catch(() => {});
+  await store.del(key).catch(() => {});
+}
+/** A journal's base and changes (not its index entry): the extra two cover a change written just before a crash. */
+async function delRecordData(store, r) {
+  const big = r.bigSegs || {};
+  for (let i = 0; i < (r.segs || 0) + 2; i++) await delBig(store, segKey(r, i), big[i]);
+  await delBig(store, dataKey(r), r.parts);
+}
+async function delRecord(store, r) {
+  await store.del(r.key);   // the index entry first: a copy is gone the moment it is not listed
+  if (r.journal) await delRecordData(store, r);
+}
+
 function publicRec(r) {
-  return { key: r.key, app: r.app, session: r.session, doc: r.doc, name: r.name, savedAt: r.savedAt, size: r.size, meta: r.meta === undefined ? null : r.meta, format: r.format };
+  return { key: r.key, app: r.journal ? r.app.slice(0, -JOURNAL_SUFFIX.length) : r.app, session: r.session, doc: r.doc, name: r.name, savedAt: r.savedAt, size: r.size, meta: r.meta === undefined ? null : r.meta, format: r.format };
 }
 
 export class AutosaveDoc {
-  constructor(owner, id, name, snapshot, meta) {
+  constructor(owner, id, name, snapshot, meta, journal = null) {
     this.owner = owner;
+    this.journal = journal;
+    this.base = null;      // journal: {segs, baseBytes, segBytes} once a base is written
+    this.rec = null;       // journal: the index record now
     this.id = String(id);
     this.name = String(name || '');
     this.snapshot = snapshot;
@@ -343,12 +495,20 @@ export class AutosaveDoc {
   /** Call after every edit. */
   changed() {
     if (this.closed) return;
+    this.owner.workStarted();
     this.dirty = true;
     this.rev++;
     const t = this.owner.now();
     if (this.firstDirty === null) this.firstDirty = t;
     const wait = Math.max(0, Math.min(this.owner.opts.delay, this.firstDirty + this.owner.opts.maxWait - t));
     this.schedule(wait);
+  }
+
+  /** The interval setting changed: time a copy that is waiting again, counted from the first unsaved change. */
+  retime() {
+    if (!this.dirty || this.closed || !this.timer || this.saving) return;
+    const o = this.owner, t = o.now();
+    this.schedule(Math.max(0, Math.min(o.opts.delay, (this.firstDirty ?? t) + o.opts.maxWait - t)));
   }
 
   schedule(ms) {
@@ -367,6 +527,15 @@ export class AutosaveDoc {
     this.saving = (async () => {
       let ok = false;
       try {
+        if (this.journal) {
+          const wrote = await this.writeJournal(gen);
+          if (wrote === null) { if (rev === this.rev) { this.dirty = false; this.firstDirty = null; } return false; }
+          this.savedAt = wrote.savedAt;
+          if (rev === this.rev) { this.dirty = false; this.firstDirty = null; }
+          ok = true;
+          if (o.onSaved) { try { o.onSaved({ doc: this, size: wrote.size, savedAt: wrote.savedAt }); } catch { /* the app's handler */ } }
+          return true;
+        }
         const snap = await this.snapshot();
         if (!snap || snap.data === undefined) { if (rev === this.rev) { this.dirty = false; this.firstDirty = null; } return false; }
         if (gen !== this.gen || this.closed) return false;
@@ -396,6 +565,47 @@ export class AutosaveDoc {
     return this.saving;
   }
 
+  /**
+   * Journal mode: write one change (or, the first time and when the changes pile up, the whole base). → null when there was
+   * nothing to write (or the doc was cleaned meanwhile), else {size, savedAt}. A new base goes to a new generation key and the
+   * index entry moves to it last, so a crash at any point leaves the previous base with its changes whole.
+   */
+  async writeJournal(gen) {
+    const o = this.owner, st = o.store, j = this.journal, b = this.base;
+    const epochOf = () => (typeof j.epoch === 'function' ? j.epoch() : null);   // another document (or a new baseline) since the last write: start a new base
+    let full = !b || b.epoch !== epochOf() || b.segs >= JOURNAL_MAX_SEGS || b.segBytes > Math.max(JOURNAL_MIN, b.baseBytes * JOURNAL_RATIO);
+    let snap = full ? await j.base() : await j.delta();
+    // a journal that builds its document on demand starts its baseline inside base() / delta(): the epoch is read after, and a delta taken
+    // across a new baseline is not a change to what was written, so a base is taken instead
+    if (!full && epochOf() !== b.epoch) { full = true; snap = await j.base(); }
+    const epoch = epochOf();
+    if (!snap || snap.data === undefined) return null;
+    if (gen !== this.gen || this.closed) return null;
+    const savedAt = o.now();
+    const size = typeof snap.size === 'number' ? snap.size : sizeOf(snap.data);
+    const meta = snap.meta === undefined ? (this.meta === undefined ? null : this.meta) : snap.meta;
+    if (full) {
+      const old = this.rec;
+      const next = { key: this.key, format: FORMAT + 1, app: o.app + JOURNAL_SUFFIX, session: o.session, doc: this.id, name: this.name, savedAt, size, meta, journal: true, gen: newId().slice(0, 8), segs: 0 };
+      const np = await putBig(st, dataKey(next), snap.data, size);
+      if (np) next.parts = np;
+      await st.putIndex(next);
+      this.rec = next;
+      this.base = { segs: 0, baseBytes: size, segBytes: 0, epoch };
+      if (old) await delRecordData(st, old);
+    } else {
+      const next = { ...this.rec, savedAt, size: b.baseBytes + b.segBytes + size, meta, name: this.name, segs: this.rec.segs + 1 };
+      const np = await putBig(st, segKey(this.rec, this.rec.segs), snap.data, size);
+      if (np) next.bigSegs = { ...(this.rec.bigSegs || {}), [this.rec.segs]: np };
+      await st.putIndex(next);
+      this.rec = next;
+      b.segs++; b.segBytes += size;
+    }
+    if (gen !== this.gen || this.closed) { await delRecord(st, this.rec).catch(() => {}); this.rec = null; this.base = null; return null; }   // cleaned meanwhile
+    if (typeof snap.commit === 'function') snap.commit();
+    return { size, savedAt };
+  }
+
   /** The document matches a file again (saved, or reverted): drop the copy. The doc stays tracked. */
   clean() {
     this.cancel();
@@ -403,6 +613,11 @@ export class AutosaveDoc {
     this.firstDirty = null;
     this.gen++;
     this.savedAt = null;
+    if (this.journal) {
+      const rec = this.rec;
+      this.rec = null; this.base = null;
+      return (rec ? delRecord(this.owner.store, rec) : Promise.resolve()).catch(() => {});
+    }
     return this.owner.store.del(this.key).catch(() => {});
   }
 
@@ -416,7 +631,11 @@ export class AutosaveDoc {
 
   rename(name) {
     this.name = String(name || '');
-    if (this.savedAt !== null) this.owner.store.index(this.owner.app).then((all) => {
+    if (this.journal) {   // a journal's index entry is this doc's own: written from memory, never read-modify-write (a write in flight moves `segs`)
+      if (this.rec) { this.rec = { ...this.rec, name: this.name }; if (!this.saving) this.owner.store.putIndex(this.rec).catch(() => {}); }
+      return;
+    }
+    if (this.savedAt !== null) this.owner.records().then((all) => {
       const r = all.find((x) => x.key === this.key);
       if (r && !this.closed) return this.owner.store.putIndex({ ...r, name: this.name });
     }).catch(() => {});
@@ -456,21 +675,24 @@ function recoverDialog(self, list, appName, onRecover, result, done) {
     return n;
   };
   const icon = (n) => el('i', { class: 'bi ' + n, 'aria-hidden': 'true' });
-  const dlg = el('dialog', { class: 'shell-settings shell-recover', 'data-autosave-dialog': true, 'aria-labelledby': 'shell-recover-h' });
+  const dlg = el('div', { class: 'shell-settings shell-recover shell-recover-float', role: 'region', 'data-autosave-dialog': true, 'aria-labelledby': 'shell-recover-h' });
   const ul = el('ul', { class: 'shell-recover-list' });
-  const close = () => { if (dlg.open) dlg.close(); };
+  let shown = true;   // from the moment it is made until it is closed (offer() puts it in the page at once)
+  const close = () => { if (!shown) return; shown = false; dlg.remove(); done(); };
+  dlg.isShown = () => shown; dlg.closeCard = close;   // Autosave.workStarted() closes it at the first edit
   const rowsLeft = () => ul.querySelectorAll('[data-autosave-row]').length;
   const maybeDone = () => { if (!rowsLeft()) close(); };
   for (const rec of list) {
     const msg = el('p', { class: 'shell-recover-msg', role: 'status' });
-    const rb = el('button', { type: 'button', class: 'btn-plot btn-sm-cc', 'data-autosave-recover': rec.key }, icon('bi-arrow-counterclockwise'), ' ' + T('shell.autosave.recover'));
-    const db = el('button', { type: 'button', class: 'btn-line btn-sm-cc', 'data-autosave-discard': rec.key }, T('shell.autosave.discard'));
+    const rb = el('button', { type: 'button', class: 'btn-plot btn-sm-cc btn-xs-cc', 'data-autosave-recover': rec.key }, icon('bi-arrow-counterclockwise'), ' ' + T('shell.autosave.recover'));
+    const db = el('button', { type: 'button', class: 'btn-line btn-sm-cc btn-xs-cc btn-danger', 'data-autosave-discard': rec.key }, T('shell.autosave.discard'));
     const li = el('li', { class: 'shell-recover-row', 'data-autosave-row': rec.key },
       el('div', { class: 'shell-recover-what' },
         el('strong', {}, rec.name || T('shell.autosave.untitled')),
         el('span', { class: 'shell-recover-meta' }, T('shell.autosave.meta', { when: whenText(rec.savedAt, self.now(), locale), size: sizeText(rec.size || 0, locale) }))),
       el('div', { class: 'shell-btns' }, rb, db), msg);
     rb.addEventListener('click', async () => {
+      const off = self.offering; if (off) off.busy++;
       rb.disabled = db.disabled = true;
       msg.textContent = T('shell.autosave.opening');
       try {
@@ -484,6 +706,8 @@ function recoverDialog(self, list, appName, onRecover, result, done) {
       } catch (e) {
         msg.textContent = T('shell.autosave.failed', { reason: (e && e.message) || String(e) });
         rb.disabled = db.disabled = false;
+      } finally {
+        if (off) { off.busy--; off.quietUntil = self.now() + 1500; }
       }
     });
     db.addEventListener('click', async () => {
@@ -494,7 +718,7 @@ function recoverDialog(self, list, appName, onRecover, result, done) {
     });
     ul.append(li);
   }
-  const discardAll = el('button', { type: 'button', class: 'btn-line btn-sm-cc', 'data-autosave-discard-all': true }, T('shell.autosave.discard_all'));
+  const discardAll = el('button', { type: 'button', class: 'btn-line btn-sm-cc btn-xs-cc btn-danger', 'data-autosave-discard-all': true }, T('shell.autosave.discard_all'));
   discardAll.addEventListener('click', async () => {
     for (const li of [...ul.querySelectorAll('[data-autosave-row]')]) {
       await self.discard(li.getAttribute('data-autosave-row')).catch(() => {});
@@ -503,7 +727,7 @@ function recoverDialog(self, list, appName, onRecover, result, done) {
     }
     close();
   });
-  const later = el('button', { type: 'button', class: 'btn-plot btn-sm-cc', 'data-autosave-later': true }, T('shell.autosave.later'));
+  const later = el('button', { type: 'button', class: 'btn-plot btn-sm-cc btn-xs-cc', 'data-autosave-later': true }, T('shell.autosave.later'));
   later.addEventListener('click', close);
   const x = el('button', { type: 'button', class: 'shell-x', 'aria-label': T('shell.settings.close') }, icon('bi-x-lg'));
   x.addEventListener('click', close);
@@ -516,7 +740,6 @@ function recoverDialog(self, list, appName, onRecover, result, done) {
     el('div', { class: 'shell-dlg-foot' }, discardAll, later)));
   // The apps listen for keys on the window (command lines, shortcuts): stop them at the dialog's edge.
   for (const t of ['keydown', 'keyup', 'wheel']) dlg.addEventListener(t, (e) => { if (!(t === 'keydown' && e.key === 'Escape')) e.stopPropagation(); });
-  dlg.addEventListener('close', () => { dlg.remove(); done(); });
   return dlg;
 }
 

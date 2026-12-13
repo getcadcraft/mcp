@@ -13,6 +13,7 @@ import { buildNetlist, netlistStats } from './netlist.js';
 import { layoutNetlist, renderSvg, checkWithEngine } from './schem.js';
 import { tr, h, ensureCss, reveal } from './ui-source.js';
 import { sortRows } from './problems.js';
+import { PadDetector } from './wheel-pad.js';   // D7.56: a trackpad's two-finger swipe pans
 
 export const NET_SOURCE = 'netlist';
 
@@ -34,8 +35,8 @@ export function netlistView(modules, name, opts = {}) {
 function mountNetlist(el, ctx) {
   const doc = el.ownerDocument, ses = sessionFor(ctx), T = (k, v) => tr(ctx, k, v);
   ensureCss(doc);
-  const modSel = h(doc, 'select', { 'aria-label': T('chip.net.module') });
-  const btn = (k, fn) => h(doc, 'button', { type: 'button', text: T(k), onclick: fn });
+  const modSel = h(doc, 'select', { class: 'field-cc',  'aria-label': T('chip.net.module') });
+  const btn = (k, fn) => h(doc, 'button', { type: 'button', class: 'btn-line btn-xs-cc', text: T(k), onclick: fn });
   const info = h(doc, 'div', { class: 'chip-sum', role: 'status' });
   const view = h(doc, 'div', { class: 'chip-net-view', style: 'flex:1 1 auto;min-height:240px;overflow:hidden;border:1px solid var(--ws-line,#bbb);cursor:grab;touch-action:none;background:var(--chip-bg,#fff)' });
   const list = h(doc, 'ul', { class: 'chip-list' });
@@ -83,7 +84,10 @@ function mountNetlist(el, ctx) {
     await ctx.files.write(name, kind === 'svg' ? svgFull : JSON.stringify(cur.netlist, null, 1));
     info.textContent = T('chip.net.saved', { name });
   };
-  view.addEventListener('wheel', (e) => { e.preventDefault(); const r = view.getBoundingClientRect(); zoom(e.deltaY > 0 ? 1.15 : 1 / 1.15, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); }, { passive: false });
+  const pad = new PadDetector();
+  view.addEventListener('wheel', (e) => { e.preventDefault(); const r = view.getBoundingClientRect();
+    if (pad.isSwipe(e)) { const svg = view.querySelector('svg'); if (!svg) return; const b = (svg.getAttribute('viewBox') || '0 0 100 100').split(/\s+/).map(Number); vb = [b[0] + e.deltaX * b[2] / r.width, b[1] + e.deltaY * b[3] / r.height, b[2], b[3]]; svg.setAttribute('viewBox', vb.join(' ')); return; }   // D7.56: two fingers pan, a pinch and a mouse wheel zoom
+    zoom((e.ctrlKey && e.deltaMode === 0 ? Math.exp(Math.max(-30, Math.min(30, e.deltaY)) * 0.01) : e.deltaY > 0 ? 1.15 : 1 / 1.15), (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); }, { passive: false });
   let drag = null;
   view.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, moved: false }; });
   view.addEventListener('pointermove', (e) => {

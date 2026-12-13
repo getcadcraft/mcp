@@ -11,7 +11,8 @@
  * The page (markupcraft.js) calls installAgents({...}) once.
  */
 import { STATUSES, statusReply, cleanReply } from './model.js';
-import { getHost, stackRollback } from "./host.js";
+import { getHost, stackRollback, toolResult, ToolError, UNTRUSTED_NOTE } from "./host.js";
+import { PICTURE, pictureOptions, regionFractions } from './picture.js';   // MW.526
 import { TASK_STATES, cleanTask, cleanLink, setTask, clearTask, closeChanged, adoptBaselines, checkTasks, compareElement, taskRow, filterTasks } from './tasks.js';   // 0.8 EG.64
 import { pinned, pinRow, addDecision } from './voice.js';   // 0.8 EG.66
 import { buildRedline, applyAnswers, cleanAnswers } from './redline.js';   // 0.8 EG.19
@@ -83,6 +84,21 @@ export function installAgents(app) {
   C.configure({ title: 'MarkupCraft', rollback: stackRollback(() => app.store), info: () => ({ sheets: app.sheets().length, markups: app.store.all().length, sheet: app.current() ? title(app.current()) : null }) });
   C.tool({ name: 'app_info', group: 'read', title: 'About this window', description: 'MarkupCraft\'s window: the PDF sets open, the sheet shown, how many markups, the reviewer name, and the permissions the person allowed.',
     run: async () => ({ app: 'markupcraft', title: 'MarkupCraft', allowed: C.groups, sheets: app.sheets().length, markups: app.store.all().length, sheet: app.current() ? title(app.current()) : null, author: app.author() || null }) });
+  C.tool({ name: 'pdf_open', group: 'read', untrusted: true, title: 'Open a PDF', description: 'Open a PDF from the folders the person allowed (Settings › Assistants › Folders; Studio started with --root gives them) in this window, as File › Open does: its sheets are added to the ones already open. Returns the sheets it brought (number from 1, title, size in inches) and how many sheets are open now.',
+    inputSchema: obj({ path: { description: 'A .pdf file inside the allowed folders (a relative path is inside the first one).', type: 'string', minLength: 1, maxLength: 4096 } }, ['path']),
+    run: async (a) => {
+      if (!/\.pdf$/i.test(a.path)) throw new Error('MarkupCraft opens .pdf files here.');
+      const F = C.files;
+      if (!F.available) throw new Error('File paths work only in CadCraft Studio (the desktop app).');
+      const before = new Set(app.sheets().map((x) => x.key));
+      const full = await F.open(a.path);
+      const t0 = Date.now();
+      let fresh = app.sheets().filter((x) => !before.has(x.key));
+      while (!fresh.length && Date.now() - t0 < 15000) { await new Promise((r) => setTimeout(r, 100)); fresh = app.sheets().filter((x) => !before.has(x.key)); }
+      if (!fresh.length) throw new Error(full.replace(/^.*[\\/]/, '') + ' did not open: it may not be a readable PDF.');
+      const all = app.sheets();
+      return { path: full, opened: fresh.map((s) => ({ n: all.indexOf(s) + 1, sheet: s.title, file: s.file || null, sizeIn: [Math.round(s.width / 72 * 100) / 100, Math.round(s.height / 72 * 100) / 100] })), sheets: all.length };
+    } });
   C.tool({ name: 'sheets_list', group: 'read', untrusted: true, title: 'List sheets', description: 'The sheets of the open PDFs (number from 1, title, file, size in inches) with their markup counts.',
     run: async () => ({ sheets: app.sheets().map((s, i) => ({ n: i + 1, sheet: s.title, file: s.file || null, sizeIn: [Math.round(s.width / 72 * 100) / 100, Math.round(s.height / 72 * 100) / 100], markups: app.store.onSheet(s.key).length, shown: s.key === app.current() })) }) });
   C.tool({ name: 'markups_list', group: 'read', untrusted: true, title: 'List markups', description: 'Markups (type, sheet, text, comment, measurement, status, author, dates, punch item, replies), filtered by sheet, status, type or author, paged.',
@@ -132,6 +148,41 @@ export function installAgents(app) {
       } });
   }
 
+  // ---- MW.526: a picture of a markup: the part of the sheet round it, with the markup drawn on it (or without), so the assistant sees what was marked
+  if (app.picture) C.tool({ name: 'markup_picture', group: 'read', untrusted: true, title: 'A picture of a markup',
+    description: 'The part of the sheet around one markup (or up to ' + PICTURE.maxCount + '), as a PNG with the markup drawn on it as on screen, or with redline false the drawing under it. Each picture comes with the markup\'s sheet, place (fractions 0 to 1 of the sheet from its lower-left corner: the markup, and the part the picture shows), text, status and thread. size sets the pixels on the long side (' + PICTURE.sizeMin + ' to ' + PICTURE.sizeMax + ', default ' + PICTURE.sizeDefault + '); margin the points of sheet kept round the markup (default a quarter of it, at least 36), so the drawing near it is in view. The same picture the BCF export holds for each markup.',
+    inputSchema: obj({ ids: { description: 'The markups\' ids, from markups_list (1 to ' + PICTURE.maxCount + ').', type: 'array', minItems: 1, maxItems: PICTURE.maxCount, items: { type: 'string', minLength: 1, maxLength: 80 } },
+      size: { description: 'Pixels on the long side of each picture.', type: 'integer', minimum: PICTURE.sizeMin, maximum: PICTURE.sizeMax, default: PICTURE.sizeDefault },
+      margin: { description: 'Points of sheet round the markup (default: a quarter of the markup\'s long side, at least 36).', type: 'number', minimum: 0, maximum: PICTURE.marginMax },
+      redline: { description: 'true (default) draws the markup; false returns the drawing under it.', type: 'boolean', default: true } }, ['ids']),
+    run: async (a) => {
+      const o = (() => { try { return pictureOptions(a); } catch (e) { throw new ToolError('invalid_argument', e.message); } })();
+      const ids = [...new Set(a.ids || [])];
+      if (!ids.length || ids.length > PICTURE.maxCount) throw new ToolError('invalid_argument', 'Give 1 to ' + PICTURE.maxCount + ' markup ids.');
+      const list = ids.map((id) => ({ id, m: app.store.get(id) }));
+      const lost = list.filter((x) => !x.m).map((x) => x.id);
+      if (lost.length) throw new ToolError('not_found', 'There is no markup ' + lost.slice(0, 5).join(', ') + ' (markups_list shows them).', { next: ['Call markups_list for the ids.'] });
+      const content = [], pictures = [];
+      let bytes = 0;
+      for (const { m } of list) {
+        const sheet = app.sheets().find((x) => x.key === m.sheet);
+        const row = markupRow(m, title, app.measureOf);
+        const pic = await app.picture(m, o);
+        if (!pic) { pictures.push({ ...row, picture: false, note: 'This markup has no part of a sheet to draw (its sheet is not open, or it has no area).' }); continue; }
+        bytes += pic.png.length;
+        if (bytes > PICTURE.maxBytes) throw new ToolError('result_too_large', 'These pictures would be over ' + (PICTURE.maxBytes / 1048576) + ' MB.', { next: ['Ask for fewer markups, or a smaller size.'] });
+        let bin = ''; for (let i = 0; i < pic.png.length; i += 0x8000) bin += String.fromCharCode.apply(null, pic.png.subarray(i, i + 0x8000));
+        const v = sheet ? sheet.view : null, w = sheet ? sheet.width : 0, h = sheet ? sheet.height : 0;
+        const fr = (n) => Math.round(n * 10000) / 10000;
+        const box = pic.box && v && w && h ? [fr((Math.min(pic.box[0], pic.box[2]) - v[0]) / w), fr((Math.min(pic.box[1], pic.box[3]) - v[1]) / h), fr((Math.max(pic.box[0], pic.box[2]) - v[0]) / w), fr((Math.max(pic.box[1], pic.box[3]) - v[1]) / h)] : null;
+        const place = { ...(box ? { markup: box } : {}), ...(pic.region ? { pictureShows: regionFractions(pic.region, pic.region.pw, pic.region.ph) } : {}), units: 'fractions 0 to 1 of the sheet from its lower-left corner' };
+        const info = { ...row, picture: true, redline: o.redline, width: pic.width, height: pic.height, place };
+        content.push({ type: 'image', data: btoa(bin), mimeType: 'image/png' }, { type: 'text', text: JSON.stringify(info) });
+        pictures.push(info);
+      }
+      content.push({ type: 'text', text: UNTRUSTED_NOTE });
+      return toolResult(content, { count: pictures.length, redline: o.redline, pictures });
+    } });
   // ---- 0.8 EG.64: markups that act. A markup becomes a task with an assignee (a person, or an assistant reached through these tools)
   // and a link to a drawing area or a model element; it closes when the thing really changes (tasks.js).
   const day = /^\d{4}-\d{2}-\d{2}$/;

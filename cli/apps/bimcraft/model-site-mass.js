@@ -21,10 +21,10 @@ import { addWall } from './model-walls.js';
 import { addFloor } from './model-slabs.js';
 import { ids, val, inv4, apply4 } from './ifc-util.js';
 import { scaleT } from './model-write.js';
+import { ringArea as area } from './geom2d.js';   // shared helpers (0.11 PERF.74; tools/perf/util-copies.mjs)
 
 export const MASS_PSET = 'CadCraft_SiteMass';
 const refuse = (key) => { throw Object.assign(new Error(key), { key }); };
-const area = (P) => { let s = 0; for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length]; s += a[0] * b[1] - a[1] * b[0]; } return s / 2; };
 
 /** The footprint of a proxy: its extruded profile's outline, world mm. */
 function footprintOf(w, id) {
@@ -43,6 +43,17 @@ function footprintOf(w, id) {
   return null;
 }
 
+/** pset property Solid (mass-options.js reshapeOption) -> [{ pts, z0, h }] or null. */
+function solidOfPset(ps) {
+  const txt = String(ps?.Solid ?? '').trim();
+  if (!txt) return null;
+  try {
+    const a = JSON.parse(txt);
+    const list = (Array.isArray(a) ? a : []).map((b) => ({ pts: (b.p || []).map((q) => [Number(q[0]), Number(q[1])]), z0: Number(b.z) || 0, h: Number(b.h) }));
+    return list.length && list.every((b) => b.pts.length >= 3 && b.pts.every((q) => q.every(Number.isFinite)) && b.h > 0) ? list : null;
+  } catch (e) { return null; }
+}
+
 export function readMasses(w) {
   const out = [];
   const levels = readLevels(w);
@@ -50,6 +61,8 @@ export function readMasses(w) {
     const ps = w.readPset(id, MASS_PSET);
     if (!ps) continue;
     let pts = footprintOf(w, id);
+    const solid = solidOfPset(ps);   // 0.14 MW.594: a mass whose faces were pulled (a faceted BREP) says its bodies here
+    if (solid) pts = solid[0].pts.map((q) => q.slice());
     if (!pts || pts.length < 3) continue;
     if (area(pts) < 0) pts = pts.reverse();
     const building = w.storeyOfId(id);
@@ -62,7 +75,7 @@ export function readMasses(w) {
     out.push({
       id, guid: val(line.GlobalId), name: val(line.Name) || '', massId: String(ps.MassId || ''), use: String(ps.Use || ''), floors: Math.round(Number(ps.Floors) || 0),
       floorHeight: (Number(ps.FloorHeight) || 0) * w.unitMm, footprint: Number(ps.FootprintArea) || 0, gfa: Number(ps.GrossFloorArea) || 0,
-      base: String(ps.BaseOnSlope || ''), parcel: String(ps.Parcel || ''), building, storeys: levels.filter((l) => mine.has(l.id)).map((l) => l.id), pts,
+      base: String(ps.BaseOnSlope || ''), parcel: String(ps.Parcel || ''), building, storeys: levels.filter((l) => mine.has(l.id)).map((l) => l.id), pts, solid,
     });
   }
   return out;

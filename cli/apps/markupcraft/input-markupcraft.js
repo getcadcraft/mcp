@@ -33,17 +33,23 @@ export const COMMANDS = [
   C('file.save-clean', 'file', 'bi-file-earmark-check', A('save-clean')),   // 0.9 NOTES.1
   C('pages.slip-sheet', 'pages', 'bi-layers', A('slip-sheet')),
   C('pages.batch-links', 'pages', 'bi-link-45deg', A('batch-links')),   // 0.9 SU.1085: batch links
+  C('pages.client-review', 'pages', 'bi-people', A('client-review')),   // 0.10 SU.1812: the client review link
   C('pages.rotate-cw', 'pages', 'bi-arrow-clockwise', A('page-rotate-cw')),
   C('pages.rotate-ccw', 'pages', 'bi-arrow-counterclockwise', A('page-rotate-ccw')),
   C('pages.move-up', 'pages', 'bi-arrow-up', A('page-move-up')),
   C('pages.move-down', 'pages', 'bi-arrow-down', A('page-move-down')),
   C('pages.insert-pdf', 'pages', 'bi-file-earmark-plus', A('page-insert-pdf')),
+  C('pages.replace', 'pages', 'bi-arrow-left-right', A('page-replace')),   // FX.848
   C('pages.insert-blank', 'pages', 'bi-file-earmark', A('page-insert-blank')),
   C('pages.delete', 'pages', 'bi-trash', A('page-delete')),
   C('pages.extract', 'pages', 'bi-box-arrow-up-right', A('page-extract')),
   C('pages.ocr', 'pages', 'bi-text-paragraph', A('ocr')),   // 0.7.1 71.10: Read text (OCR)
 
   C('tool.select', 'tools', 'bi-cursor', TL('select'), { defKeys: ['V'] }),
+  // owner 2026-12-04: Select's drag shape (the ▾ beside Select, ui.inc; settings-panel-ui.js)
+  C('select.box', 'tools', 'bi-square', '.mc-tools [data-seldrag="box"]'),
+  C('select.ellipse', 'tools', 'bi-circle', '.mc-tools [data-seldrag="ellipse"]'),
+  C('select.lasso', 'tools', 'bi-bezier2', '.mc-tools [data-seldrag="lasso"]'),
   C('tool.pan', 'tools', 'bi-hand-index-thumb', TL('pan'), { defKeys: ['H'] }),
   C('tool.content', 'tools', 'bi-vector-pen', TL('content'), { defKeys: ['B'] }),   // 0.6 DF.14
   C('tool.seltext', 'tools', 'bi-cursor-text', A('seltext')),   // 0.7.1 71.10: Select text (Edit › More)
@@ -77,6 +83,7 @@ export const COMMANDS = [
   C('edit.paste-in-place', 'edit', 'bi-clipboard-check', A('paste-in-place'), { defKeys: ['Ctrl+Shift+V'] }),
   C('edit.paste-picture', 'edit', 'bi-image', A('paste-picture')),   // 0.6 DF.6 (Ctrl+V takes a picture too)
   C('edit.insert-picture', 'edit', 'bi-file-earmark-image', A('insert-picture')),   // 0.7.1 71.7 (PNG, JPEG, SVG, a PDF page)
+  C('edit.my-objects', 'edit', 'bi-box-seam', A('my-objects')),   // 0.12 PO.3: My objects (the person's own private Library objects)
   C('edit.copy-area', 'edit', 'bi-bounding-box-circles', A('copy-area')),   // 0.8 D8.15: Copy area (rectangle, ellipse, freeform; picture or overlay)
   C('edit.line-up', 'edit', 'bi-pin-angle', A('line-up')),   // 0.8 D8.15: a picture lined up with two points
   C('edit.save-stamp', 'edit', 'bi-collection', A('save-stamp')),
@@ -125,6 +132,7 @@ export const COMMANDS = [
   C('app.settings', 'app', 'bi-gear', '[data-settings-open]', { defKeys: ['Ctrl+,'], keyOnly: true }),
   C('app.palette', 'app', 'bi-search', '[data-palette-open]', { defKeys: ['Ctrl+K'], keyOnly: true }),
   C('app.help', 'app', 'bi-question-circle', '[data-help-open]', { defKeys: ['F1'], keyOnly: true }),
+  C('app.about', 'app', 'bi-info-circle', '[data-about-open]', { keyOnly: true }),   // ABT.1: opens the shell's About dialog
 ];
 export const GROUPS = ['file', 'pages', 'tools', 'draw', 'revise', 'annotate', 'measure', 'edit', 'view', 'panels', 'review', 'app'];
 
@@ -143,7 +151,7 @@ const sm = (id) => ({ id, size: 'sm' });
 const rtab = (label, panels) => ({ label: 'input.m.' + label, panels: panels.map(([l, items]) => ({ label: 'input.m.' + l, items })) });
 const RIBBON_TABS = [
   rtab('r-markup', [
-    ['r-select', [lg('tool.select'), sm('tool.pan'), sm('tool.content'), sm('tool.seltext'), sm('tool.fill')]],
+    ['r-select', [{ split: ['tool.select', 'select.box', 'select.ellipse', 'select.lasso'], size: 'lg' }, sm('tool.pan'), sm('tool.content'), sm('tool.seltext'), sm('tool.fill')]],
     ['r-draw', [lg('tool.pen'), lg('tool.highlight'), sm('tool.line'), sm('tool.arrow'), sm('tool.arc'), sm('tool.rect'), sm('tool.ellipse'), sm('tool.polyline'), sm('tool.polygon')]],
     ['r-revise', [lg('tool.cloudrect'), lg('tool.cloud')]],
     ['r-annotate', [lg('tool.callout'), lg('tool.text'), sm('tool.note'), sm('tool.stamp')]],
@@ -153,7 +161,7 @@ const RIBBON_TABS = [
     ['r-measure', [lg('tool.measure'), lg('tool.area'), sm('tool.angle'), sm('tool.count')]],
   ]),
   rtab('r-edit', [
-    ['r-clipboard', [lg('edit.paste'), sm('edit.cut'), sm('edit.copy'), sm('edit.duplicate'), sm('edit.paste-in-place'), sm('edit.paste-picture'), sm('edit.insert-picture'), sm('edit.copy-area'), sm('edit.line-up'), sm('edit.save-stamp'), sm('edit.clean-pen'), sm('edit.delete')]],
+    ['r-clipboard', [lg('edit.paste'), sm('edit.cut'), sm('edit.copy'), sm('edit.duplicate'), sm('edit.paste-in-place'), sm('edit.paste-picture'), sm('edit.insert-picture'), sm('edit.my-objects'), sm('edit.copy-area'), sm('edit.line-up'), sm('edit.save-stamp'), sm('edit.clean-pen'), sm('edit.delete')]],
     ['r-selection', [sm('edit.select-all'), sm('edit.select-none'), sm('edit.find')]],
   ]),
   rtab('r-review', [
@@ -165,9 +173,9 @@ const RIBBON_TABS = [
     ['r-compare', [lg('panel.compare'), sm('compare.start'), sm('compare.stop')]],
   ]),
   rtab('r-pages', [
-    ['r-output', [lg('file.print'), sm('file.save-flat'), sm('file.save-clean'), sm('pages.slip-sheet'), sm('pages.batch-links')]],
+    ['r-output', [lg('file.print'), sm('file.save-flat'), sm('file.save-clean'), sm('pages.slip-sheet'), sm('pages.batch-links'), sm('pages.client-review')]],
     ['r-arrange', [sm('pages.rotate-cw'), sm('pages.rotate-ccw'), sm('pages.move-up'), sm('pages.move-down')]],
-    ['r-insert', [sm('pages.insert-pdf'), sm('pages.insert-blank'), sm('pages.delete'), sm('pages.extract'), sm('pages.ocr')]],
+    ['r-insert', [sm('pages.insert-pdf'), sm('pages.replace'), sm('pages.insert-blank'), sm('pages.delete'), sm('pages.extract'), sm('pages.ocr')]],
     ['r-handoff', [lg('view.takeoff')]],
   ]),
   rtab('r-view', [
@@ -185,13 +193,13 @@ const RIBBON_LABELS = {
   'tool.callout': 'tool.callout', 'tool.text': 'tool.text', 'tool.note': 'tool.note', 'tool.stamp': 'tool.stamp', 'tool.calibrate': 'tool.calibrate',
   'tool.measure': 'tool.measure', 'tool.angle': 'tool.angle', 'tool.area': 'tool.area', 'tool.count': 'tool.count',
   'edit.paste': 'tool.paste', 'edit.cut': 'menu.cut', 'edit.copy': 'tool.copy', 'edit.duplicate': 'menu.duplicate', 'edit.paste-in-place': 'menu.paste_in_place',
-  'edit.paste-picture': L('picture'), 'edit.insert-picture': 'menu.insert_picture', 'edit.copy-area': 'menu.copy_area', 'edit.line-up': 'menu.line_up', 'edit.save-stamp': 'menu.save_stamp', 'edit.delete': 'menu.delete', 'edit.select-all': 'menu.select_all', 'edit.select-none': 'menu.select_none', 'edit.find': L('find'),
+  'edit.paste-picture': L('picture'), 'edit.insert-picture': 'menu.insert_picture', 'edit.my-objects': 'menu.my_objects', 'edit.copy-area': 'menu.copy_area', 'edit.line-up': 'menu.line_up', 'edit.save-stamp': 'menu.save_stamp', 'edit.delete': 'menu.delete', 'edit.select-all': 'menu.select_all', 'edit.select-none': 'menu.select_none', 'edit.find': L('find'),
   'panel.list': 'tab.list', 'panel.punch': 'tab.punch', 'panel.field': 'tab.field', 'panel.chest': 'tab.chest', 'panel.compare': 'tab.compare', 'panel.props': 'tab.props',
   'markups.csv': 'list.csv', 'markups.xlsx': 'list.xlsx', 'markups.summary': L('summary'), 'markups.legend': 'legend.add', 'markups.bcf': L('bcf'), 'markups.bcf-import': 'bcfin.button',
   'punch.add': L('punch-add'), 'punch.csv': 'punch.csv', 'chest.save': L('chest-save'), 'chest.import': 'chest.import', 'chest.export': 'chest.export',
   'compare.start': 'compare.start', 'compare.stop': L('compare-stop'),
-  'file.print': 'tool.print', 'file.save-flat': L('flatten'), 'file.save-clean': L('clean'), 'view.notes-toggle': L('notes-toggle'), 'pages.slip-sheet': L('slip'), 'pages.batch-links': L('batch-links'), 'pages.rotate-cw': L('rotate-cw'), 'pages.rotate-ccw': L('rotate-ccw'),
-  'pages.move-up': L('move-up'), 'pages.move-down': L('move-down'), 'pages.insert-pdf': L('insert-pdf'), 'pages.insert-blank': L('insert-blank'),
+  'file.print': 'tool.print', 'file.save-flat': L('flatten'), 'file.save-clean': L('clean'), 'view.notes-toggle': L('notes-toggle'), 'pages.slip-sheet': L('slip'), 'pages.batch-links': L('batch-links'), 'pages.client-review': L('client-review'), 'pages.rotate-cw': L('rotate-cw'), 'pages.rotate-ccw': L('rotate-ccw'),
+  'pages.move-up': L('move-up'), 'pages.move-down': L('move-down'), 'pages.insert-pdf': L('insert-pdf'), 'pages.replace': L('replace'), 'pages.insert-blank': L('insert-blank'),
   'pages.delete': L('delete'), 'pages.extract': L('extract'), 'pages.ocr': L('ocr'), 'view.takeoff': L('takeoff'),
   'view.prev': L('prev'), 'view.next': L('next'), 'view.zoom-in': 'nav.zoom_in', 'view.zoom-out': 'nav.zoom_out', 'view.fit-page': 'nav.fit_page', 'view.fit-width': 'nav.fit_width', 'view.page-mode': 'nav.page_mode',
   'view.turn-ccw': L('turn-ccw'), 'view.turn-cw': L('turn-cw'),
@@ -206,11 +214,11 @@ export const STYLES = {
   review: {
     format: 'cadcraft-input', version: 1, id: 'review', name: 'input.style.review', builtin: true, layout: 'menubar',
     menus: [
-      m('file', ['file.new', 'file.open', '-', 'file.save', 'file.save-flat', 'file.save-clean', 'file.print', '-', 'file.close', '-', 'app.settings', 'app.palette', 'app.help']),
-      m('edit', ['edit.undo', 'edit.redo', '-', 'edit.cut', 'edit.copy', 'edit.paste', 'edit.paste-in-place', 'edit.paste-picture', 'edit.insert-picture', 'edit.copy-area', 'edit.line-up', 'edit.duplicate', 'edit.delete', '-', 'edit.save-stamp', 'edit.clean-pen', '-', 'edit.select-all', 'edit.select-none', '-', 'edit.find']),
+      m('file', ['file.new', 'file.open', '-', 'file.save', 'file.save-flat', 'file.save-clean', 'file.print', '-', 'file.close', '-', 'app.settings', 'app.palette', 'app.help', 'app.about']),
+      m('edit', ['edit.undo', 'edit.redo', '-', 'edit.cut', 'edit.copy', 'edit.paste', 'edit.paste-in-place', 'edit.paste-picture', 'edit.insert-picture', 'edit.my-objects', 'edit.copy-area', 'edit.line-up', 'edit.duplicate', 'edit.delete', '-', 'edit.save-stamp', 'edit.clean-pen', '-', 'edit.select-all', 'edit.select-none', '-', 'edit.find']),
       m('view', ['view.prev', 'view.next', 'view.page-mode', 'view.notes-toggle', '-', 'view.zoom-in', 'view.zoom-out', 'view.fit-page', 'view.fit-width', '-', 'view.turn-ccw', 'view.turn-cw', '-', 'tool.pan']),
-      m('document', ['pages.rotate-cw', 'pages.rotate-ccw', 'pages.move-up', 'pages.move-down', '-', 'pages.insert-pdf', 'pages.insert-blank', 'pages.delete', 'pages.extract', '-', 'pages.ocr', 'pages.slip-sheet', 'pages.batch-links', 'view.takeoff']),
-      m('markup', ['tool.select', 'tool.content', 'tool.seltext', 'tool.fill', '-', 'tool.pen', 'tool.highlight', 'tool.line', 'tool.arrow', 'tool.arc', 'tool.rect', 'tool.ellipse', 'tool.polyline', 'tool.polygon', '-', 'tool.cloudrect', 'tool.cloud', '-', 'tool.callout', 'tool.text', 'tool.note', 'tool.stamp']),
+      m('document', ['pages.rotate-cw', 'pages.rotate-ccw', 'pages.move-up', 'pages.move-down', '-', 'pages.insert-pdf', 'pages.replace', 'pages.insert-blank', 'pages.delete', 'pages.extract', '-', 'pages.ocr', 'pages.slip-sheet', 'pages.batch-links', 'pages.client-review', 'view.takeoff']),
+      m('markup', ['tool.select', 'select.box', 'select.ellipse', 'select.lasso', 'tool.content', 'tool.seltext', 'tool.fill', '-', 'tool.pen', 'tool.highlight', 'tool.line', 'tool.arrow', 'tool.arc', 'tool.rect', 'tool.ellipse', 'tool.polyline', 'tool.polygon', '-', 'tool.cloudrect', 'tool.cloud', '-', 'tool.callout', 'tool.text', 'tool.note', 'tool.stamp']),
       m('measure', ['tool.calibrate', '-', 'tool.measure', 'tool.angle', 'tool.area', 'tool.count']),
       m('review', REVIEW_MENU),
       m('window', ['panel.props', 'panel.list', 'panel.punch', 'panel.field', 'panel.chest', 'panel.compare']),
@@ -254,8 +262,8 @@ export function hooks({ root } = {}) {
     keepKey: (combo, plain) => plain && /^[0-9.]$/.test(combo),
     mouse: (mm) => setMouse(mm),
     // 0.7 WS.10: a right-panel button whose tab is not open is still there to use: the tab opens first (prepare)
-    why: (c, b, generic) => (inClosedTab(b) ? '' : generic(c, b)),
-    prepare: (c) => { openTabOf(target(c)); return ''; },
+    why: (c, b, generic) => (c.id === 'app.about' && !b && document.querySelector('[data-about]') ? '' : inClosedTab(b) ? '' : generic(c, b)),   // ABT.1: the shell's About button exists only inside the Help panel; the event opens the same dialog
+    prepare: (c) => { if (c.id === 'app.about' && !document.querySelector('[data-about-open]')) { window.dispatchEvent(new CustomEvent('cc-about-open')); return ''; } openTabOf(target(c)); return ''; },
   };
 }
 

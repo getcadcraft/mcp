@@ -25,11 +25,13 @@ import { mountViewCube, mountAxisIcon } from './m3d/viewcube.js';
 import { cameraCubeOptions } from './m3d/viewcube-camera.js';
 import * as acisLib from './acis/index.js';   // cc-acis (0.7 D7.25): loads with the 3D tab
 import { solidMeshes } from './acis-cad.js';
+import { acisChoice, setAcisChoice, onAcisChoice } from './acis-plan.js';
+import { qualityControls, qualityOf, qualityName, limitNote } from './acis/ui.js';   // MW.88
 import { aciHex } from './doc.js';
 
 import { t, has } from './i18n.js';
 /** Toolbar groups that only make sense on the 2D tabs: hidden while the 3D tab shows. */
-const HIDE_IN_3D = new Set(['Draw', 'Modify', 'Annotate', 'Parametric', 'Blocks', 'Sheets', 'View']);
+const HIDE_IN_3D = new Set(['Draw', 'Modify', 'Walls', 'Annotate', 'Parametric', 'Blocks', 'Sheets', 'View']);
 
 class CadView3D extends View3D {
   constructor(gl, over, opts, ws) {
@@ -41,13 +43,49 @@ class CadView3D extends View3D {
     this.solidGroup = new THREE.Group();   // other programs' 3D solids (0.7 D7.25): drawn as they are, never picked or edited
     this.scene.add(this.solidGroup);
     this.solidsKey = null;
+    this.ucsGroup = new THREE.Group();   // MW.280: the axis mark and grid of a UCS on a face
+    this.scene.add(this.ucsGroup);
+    this.ucsKey = '';
+  }
+  /** The face UCS (or the one UCS Face is offering): a grid in its plane from the corner, X red, Y green, Z blue. */
+  buildUcs() {
+    const ws = this.ws, doc = ws.doc, k = ws.k;
+    const f = ws.facePreview?.frame || (doc.inModel ? doc.ucs?.frame : null) || null;
+    const segs = ws.facePreview?.segs || null;
+    const key = f ? JSON.stringify([f, k, doc.version, this.c.grid, this.c.ink2, !!segs, segs?.length]) : '';
+    if (key === this.ucsKey) return;
+    this.ucsKey = key;
+    for (const o of [...this.ucsGroup.children]) { this.ucsGroup.remove(o); o.geometry.dispose(); o.material.dispose(); }
+    if (!f) return;
+    // the grid: ten squares each way, of a round size, about as wide as what there is to see
+    const bb = ws.bbox();
+    const span = bb ? Math.max(Math.hypot(bb.max[0] - bb.min[0], bb.max[1] - bb.min[1], bb.max[2] - bb.min[2]), 1e-3) : 1;
+    const raw = span / k / 24, p10 = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].find((m) => m * p10 >= raw) * p10;
+    const S = step * k, n = 10, lift = span * 2e-4;
+    const at = (u, v, w = 0) => new THREE.Vector3(f.x[0] * u + f.y[0] * v + f.z[0] * w, f.x[1] * u + f.y[1] * v + f.z[1] * w, f.x[2] * u + f.y[2] * v + f.z[2] * w);
+    // around the corner itself, so survey-sized coordinates keep their precision on the GPU
+    this.ucsGroup.position.set(f.o[0] * k, f.o[1] * k, f.o[2] * k);
+    const add = (pts, color, { opacity = 1, onTop = false } = {}) => {
+      const line = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthTest: !onTop, depthWrite: false }));
+      line.renderOrder = onTop ? 20 : 2;
+      this.ucsGroup.add(line);
+    };
+    const grid = [];
+    for (let i = 0; i <= n; i++) grid.push(at(i * S, 0, lift), at(i * S, n * S, lift), at(0, i * S, lift), at(n * S, i * S, lift));
+    add(grid, this.c.ink2, { opacity: 0.35 });
+    const L = 2 * S;
+    add([at(0, 0), at(L, 0)], this.c.red, { onTop: true });
+    add([at(0, 0), at(0, L)], this.c.green, { onTop: true });
+    add([at(0, 0), at(0, 0, L)], this.c.blue, { onTop: true });
+    if (segs) add(segs.flatMap(([a, b]) => [a, b].map((p) => new THREE.Vector3((p[0] - f.o[0]) * k, (p[1] - f.o[1]) * k, (p[2] - f.o[2]) * k))), this.c.red, { onTop: true });
+    this.ucsGroup.updateMatrixWorld(true);
   }
   /** The drawing's kept 3D solids (acis-cad.js) in their layer colours, with their own edges; layers off or frozen left out. */
   buildSolids() {
     const sm = this.ws.solidMeshes?.();
     const doc = this.ws.doc;
     const layerState = sm ? sm.list.map((x) => { const l = doc.layers.get(x.layer); return l ? (l.on && !l.frozen ? 1 : 0) + ':' + l.color : '1:7'; }).join(',') : '';
-    const key = (sm ? sm.list.length : 0) + '|' + this.ws.k + '|' + this.style.mode + '|' + this.style.edges + '|' + this.c.ink + '|' + this.c.front + '|' + this.c.bg + '|' + layerState;
+    const key = (sm ? sm.id + ':' + sm.list.length : 0) + '|' + this.ws.k + '|' + this.style.mode + '|' + this.style.edges + '|' + this.c.ink + '|' + this.c.front + '|' + this.c.bg + '|' + layerState;
     if (key === this.solidsKey) return;
     this.solidsKey = key;
     for (const o of [...this.solidGroup.children]) { this.solidGroup.remove(o); o.geometry?.dispose(); o.material?.dispose(); }
@@ -108,6 +146,14 @@ class CadView3D extends View3D {
       const col = color === 'ink' ? this.c.ink : color;
       this.lineGroup.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: col })));
     }
+    // objects off the ground (a height, or drawn on a face: MW.280), by colour, with their z
+    for (const [color, a] of this.ws.lines().batches3d || []) {
+      const pos = new Float32Array(a.length);
+      for (let i = 0; i < a.length; i += 3) { pos[i] = a[i] - ox; pos[i + 1] = a[i + 1] - oy; pos[i + 2] = a[i + 2]; }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      this.lineGroup.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: color === 'ink' ? this.c.ink : color })));
+    }
     this.lineGroup.updateMatrixWorld(true);
     const r = Math.hypot(bbox.max[0] - bbox.min[0], bbox.max[1] - bbox.min[1]);
     this.radius = Math.max(this.radius || 0, r, 10);
@@ -122,6 +168,7 @@ class CadView3D extends View3D {
   draw() {
     const key = this.ws.doc.version + '|' + this.ws.k;
     if (key !== this.linesKey) { this.linesKey = key; this.builtFor = null; }
+    this.buildUcs();
     super.draw();
     this.onRendered?.();
   }
@@ -134,17 +181,20 @@ export function createWorkspace3D({ root, doc, engine, host, print, submit, clos
   const over = el('canvas', { className: 'cc-3d-over', 'aria-label': t('ws3d.3d_view_drawing_middle') });
   const tip = el('span', { className: 'cc-3d-tip', 'aria-live': 'polite' });
   const styleOut = el('span', { className: 'cc-3d-style' });
-  const box = el('div', { className: 'cc-3d', dataset: { view3d: '' }, hidden: true }, gl, over, el('div', { className: 'cc-3d-bar' }, tip, styleOut));
+  // MW.88: "Draw solids again" — shown while the drawing holds solids from other programs
+  const againBtn = el('button', { type: 'button', className: 'btn-line btn-sm-cc cc-3d-again', dataset: { solidsAgain: '' }, hidden: true }, t('ccacis.q.again'));
+  const box = el('div', { className: 'cc-3d', dataset: { view3d: '' }, hidden: true }, gl, over, el('div', { className: 'cc-3d-bar' }, tip, styleOut, againBtn));
   canvases.append(box);
 
-  const view = new CadView3D(gl, over, {
+  let view;
+  try { view = new CadView3D(gl, over, {
     model: doc.model3d, cam: ws.cam,
     ui: () => {
       const o = ws.th.overlayState;
       const extra = ws.selectionLines();
       return { path: ws.th.path, sel: ws.th.sel, mouse: ws.th.mouse, overlay: extra.length ? { ...(o || {}), lines: [...(o?.lines || []), ...extra] } : o };
     },
-  }, ws);
+  }, ws); } catch (e) { box.remove(); throw e; }   // 2026-11-29 (DOME.36): no WebGL: the empty 3D box must not stay behind (the caller says why)
   ws.view3d = view;
   // a point cloud (0.5 SG.1, cloud-cad.js host.cloud) drawn with pointcloud-three.js: its lowest point on the ground, the
   // Model tab's slice as a band of the same height; pointcloud-three.js loads with the first cloud
@@ -174,7 +224,9 @@ export function createWorkspace3D({ root, doc, engine, host, print, submit, clos
   ws.cloud3d = () => cloud3d;   // for tests
   // other programs' 3D solids (0.7 D7.25, acis-cad.js): read once when first shown; what was drawn and what not, said once
   let solidsSaid = null;
+  const hasSolids = () => (doc.solids || []).some((x) => x.acis && !x.planOnly);
   ws.solidMeshes = () => {
+    againBtn.hidden = !hasSolids();
     if (!doc.solids?.length) return null;
     const sm = solidMeshes(doc, acisLib);
     if (solidsSaid !== sm) {
@@ -184,6 +236,36 @@ export function createWorkspace3D({ root, doc, engine, host, print, submit, clos
     }
     return sm;
   };
+  /** MW.88: draw the solids again at another fineness without reopening; { before, after, limited, used } (triangles) */
+  ws.redrawSolids = (choice) => {
+    const before = hasSolids() ? solidMeshes(doc, acisLib).triangles : 0;
+    setAcisChoice(choice);
+    const sm = hasSolids() ? solidMeshes(doc, acisLib) : null;
+    view.builtFor = null;   // the solids are built again at the new fineness
+    view.invalidate();
+    return { before, after: sm ? sm.triangles : 0, limited: sm?.limited || null, choice: acisChoice() };
+  };
+  againBtn.addEventListener('click', () => {
+    const solids = doc.solids.filter((x) => x.acis && !x.planOnly);
+    const ctl = qualityControls({ value: acisChoice(), idPrefix: 'ccAgainQ', estimate: async (c) => { await new Promise((r) => setTimeout(r, 0)); const q = qualityOf(c); let n = 0; for (const x of solids) n += acisLib.estimateAcis(x.acis, q); return n; } });
+    const out = el('p', { className: 'cc-note', role: 'status', dataset: { solidsAgainResult: '' } }, t('ccacis.q.used', { used: qualityName({ name: acisChoice().preset === 'custom' ? '' : acisChoice().preset, angle: acisChoice().angle, sag: acisChoice().sag, maxEdge: acisChoice().maxEdge }), n: solidMeshes(doc, acisLib).triangles.toLocaleString('en-US') }));
+    const dlg = el('dialog', { className: 'cc-dialog cc-solids-again', 'aria-labelledby': 'cc-sa-h', dataset: { solidsAgainDialog: '' } },
+      el('div', { className: 'cc-plot-head dlg-head-cc' }, el('h2', { className: 'cc-h', id: 'cc-sa-h' }, t('ccacis.q.again.h'))),
+      el('div', { className: 'cc-al-body' }, ctl.el, out),
+      el('div', { className: 'cc-plot-foot dlg-foot-cc' },
+        el('button', { type: 'button', className: 'btn-plot btn-sm-cc', dataset: { solidsAgainApply: '' }, onclick: () => {
+          const r = ws.redrawSolids(ctl.get());
+          const used = r.limited ? r.limited.used : { name: r.choice.preset === 'custom' ? '' : r.choice.preset, angle: r.choice.angle, sag: r.choice.sag, maxEdge: r.choice.maxEdge };
+          const say = t('ccacis.q.again.done', { used: qualityName(used), before: r.before.toLocaleString('en-US'), after: r.after.toLocaleString('en-US') }) + (r.limited ? ' ' + limitNote(r.limited) : '');
+          out.textContent = say; print(say);
+        } }, t('ccacis.q.again.apply')),
+        el('button', { type: 'button', className: 'btn-line btn-sm-cc', dataset: { solidsAgainClose: '' }, onclick: () => dlg.close() }, t('appload.close'))));
+    dlg.addEventListener('keydown', (e) => e.stopPropagation());
+    dlg.addEventListener('close', () => dlg.remove());
+    root.append(dlg);
+    dlg.showModal();
+  });
+  onAcisChoice(() => { if (view) { view.builtFor = null; view.invalidate(); } });   // Settings changed it: the solids are built again
   ws.solidsBox = () => {
     const sm = doc.solids?.length ? solidMeshes(doc, acisLib) : null;
     if (!sm || !sm.list.length) return null;

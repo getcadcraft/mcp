@@ -28,7 +28,7 @@ export function cleanFittings(list, water) {
   const nodes = new Set((water?.nodes || []).map((n) => n.id)), pipes = new Set((water?.pipes || []).map((p) => p.id)), seen = new Set(), out = [];
   for (const f of (Array.isArray(list) ? list : []).slice(0, MAX_FITTINGS)) {
     if (!f || typeof f !== 'object' || !FITTING_KINDS.includes(f.kind)) continue;
-    const id = /^wf\d{1,9}$/.test(String(f.id)) ? String(f.id) : null;
+    const id = /^wf\d{1,16}$/.test(String(f.id)) ? String(f.id) : null;
     if (!id || seen.has(id)) continue;
     const h = f.host || {};
     let host = null;
@@ -90,7 +90,7 @@ export function schedule(fixtures, pipes, units) {
   return { fittings: [...f.values()].sort(ord), pipes: [...p.values()].sort((a, b) => (a.size ?? 0) - (b.size ?? 0)) };
 }
 export function scheduleCsv(sched, units, words = (k) => k) {
-  const row = (a) => a.map((c) => { const s = String(c ?? ''); return /^[=+\-@]/.test(s) || /[",\r\n]/.test(s) ? '"' + (/^[=+\-@]/.test(s) ? "'" : '') + s.replace(/"/g, '""') + '"' : s; }).join(',');
+  const row = (a) => a.map((c) => { const s = String(c ?? ''); return /^[=+\-@\t\r]/.test(s) || /[",\r\n]/.test(s) ? '"' + (/^[=+\-@\t\r]/.test(s) ? "'" : '') + s.replace(/"/g, '""') + '"' : s; }).join(',');
   return [row([words('wm.sch.what'), words('wm.sch.size'), words('wm.sch.count'), words('wm.sch.length')]),
     ...sched.pipes.map((r) => row([words('wm.sch.pipe'), sizeText(r.size, units), r.count, Math.round(r.length * 100) / 100])),
     ...sched.fittings.map((r) => row([words('wm.fit.' + r.kind), sizeText(r.size, units), r.count, '']))].join('\r\n') + '\r\n';

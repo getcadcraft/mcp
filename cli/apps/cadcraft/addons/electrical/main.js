@@ -9,36 +9,54 @@
  * The add-on adds the commands below, keeps the cross-references and junction dots up to date after every change (inside
  * the same undo step: api.drawing.afterChange), and shows its fields in the Properties panel (W2.11).
  *
- * Commands: ELSYMBOL ELWIRE ELNUMBER ELTAG ELUPDATE ELSHEET ELREPORT ELCHECK ELSTANDARD ELCABLE · ELINSTALL ELCIRCUIT
- * ELROUTE ELPANEL ELBALANCE · ELSAVEBLOCK ELDESIGNBLOCK (design blocks, 0.5 WL.35) · ELIMPORTSYM (other symbol libraries, WL.36). The modules in lib/ are DOM-free and tested in Node (test/test.mjs).
+ * Commands: ELSYMBOL ELWIRE ELNUMBER ELTAG ELUPDATE ELSHEET ELREPORT ELCHECK ELSTANDARD ELCABLE ELLINK ELFUNCTEXT ELPROTECT · ELINSTALL ELCIRCUIT
+ * ELROUTE ELPANEL ELBALANCE · ELONELINE (0.12 EC.2: a single-line diagram from the schematic) · ELSAVEBLOCK ELDESIGNBLOCK (design blocks, 0.5 WL.35) · ELIMPORTSYM (other symbol libraries, WL.36). The modules in lib/ are DOM-free and tested in Node (test/test.mjs).
  */
 
 import { setT, t } from './lib/text.js';
 import { SYMBOLS, GROUPS, symbol, symbolBlock, symbolAttrs, ensureBlock, readMeta, blockName, pinsOf, helperBlock, STANDARDS, uprightAttloc } from './lib/symbols.js';
-import { addSheet, FRAMES, spacesOf } from './lib/project.js';
+import { addSheet, FRAMES, spacesOf, setSheetInfo, sheetTypeName, SHEET_TYPES } from './lib/project.js';
 import { scan, isWireLayer, fullTag } from './lib/model.js';
 import { netlist, numberWires, updateDots, wirenoNets, segDist2, netNumber } from './lib/wires.js';
-import { autoTag, updateXrefs, relatedOf } from './lib/devices.js';
-import { sheetList, terminalPlan, cableList, partsList, toCsv, addReportSheets } from './lib/reports.js';
+import { autoTag, updateXrefs, updateLinks, relatedOf, renumberStrips } from './lib/devices.js';
+import { sheetList, terminalPlan, cableList, cableCores, partsList, xrefList, potentialOverview, workbookSheets, toCsv, addReportSheets, deviceList, plcList, coverSheet, addCoverSheet, firstSheet, listColumns } from './lib/reports.js';
+import { applyColumns, storedColumns, writeColumns } from './lib/columns.js';   // MW.250: a person's own columns, kept in the drawing
+import { openColumnsDialog } from './lib/columns-ui.js';
+import * as CAT from './lib/catalog.js';   // MW.297
+import { openCatalogDialog } from './lib/catalog-ui.js';
+import { writeXlsx } from './lib/xlsx.js';
 import { readPvOneline, layoutPvOneline, placePvOneline } from './lib/pvoneline.js';   // 0.8 EG.15
 import { planCarriers, fillRows, carrierLayer, conduitChoices, scheduleCsv, SCHEDULE_COLUMNS } from './lib/carriers.js';   // 0.8 EG.2 (lib/mep/* is BimCraft's engine, synced)
 import { INSTALL, INSTALL_GROUPS, installSymbol, installBlock, installBlockName, installAttrs, installation, assignCircuit, defineCircuit, cableLengths, defaultScale, mPerUnit } from './lib/install.js';
 import { panelSchedule, balancePhases, applyPhases, boardCircuits, PHASES } from './lib/panel.js';
 import { runChecks } from './lib/checks.js';
+import { settingsOf, writeSettings, applyProtective, LINETYPES } from './lib/protective.js';   // MW.59
+import { electricalTools } from './lib/assistant.js';   // AC.23: read-only tools for assistants (API 1.6 api.tools.add)
+import { onelinePlan, placeOneline } from './lib/oneline.js';   // 0.12 EC.2
+import { buildExchange, applyExchange } from './lib/exchange.js';   // 0.12 EC.2 for EC.5 (the format is lib/elecx's)
 import * as DB from './lib/designblocks.js';
 import * as SL from './lib/symlib.js';
+import { updateCoreMarks } from './lib/coremarks.js';   // MW.296
+import { SCHEMES, schemeAttrs, schemeOf, splitList, defaultNames } from './lib/cores.js';
+import { symbolSet } from './lib/symbolset.js';   // 0.14 SZ.7: the symbols the core's text diagrams draw, offered through api.symbols (never a path from the core)
 
 export const DEFAULTS = { toolbar: false, std: 'iec', wireFormat: '{sheet}.{path}.{seq}', wirePer: 'net', tagScheme: 'path', autoTag: true, live: true, wireLayer: 'EL-WIRE', planScale: '', ortho: true };
 const SNAP = 2;   // paper millimetres: clicks this close to a pin or a wire end land on it
 
 export function activate(api) {
   setT(api.t);
+  // 0.14 SZ.7: CadCraft's text diagrams (DIAGRAM, diagram_from_text) draw `el:` symbols only while this add-on is on; an older CadCraft (API < 1.7) has no api.symbols and reads them by path
+  if (api.symbols && typeof api.symbols.register === 'function') api.symbols.register('el', symbolSet);
   const settings = { ...DEFAULTS, ...(api.storage.get('settings') || {}) };
   const save = () => api.storage.set('settings', settings);
   const opt = (k, l) => api.commands.option(k, l);
   const yes = (r) => (r?.option ?? r);
   const cmd = (name, aliases, fn, extra = {}) => api.commands.add(name, aliases.filter((a) => !api.commands.has(a)), fn, { ...extra, help: extra.help || (() => t('cmd.' + name.toLowerCase() + '.help')) });
-  const lastOf = { coilTag: '', circuit: '', symbol: 'contact.no', install: 'socket' };
+  const lastOf = { coilTag: '', circuit: '', symbol: 'contact.no', install: 'socket', scheme: 'number' };
+
+  // ---------------------------------------------------------------------------------------------- tools for assistants (AC.23)
+  // Offered only after the person ticks this add-on under Settings › Add-ons › Assistant tools from add-ons; an older CadCraft (API < 1.6) has no api.tools.
+  if (api.tools && typeof api.tools.add === 'function') for (const def of electricalTools(() => api.doc)) api.tools.add(def);
 
   // ---------------------------------------------------------------------------------------------- live updates
   api.drawing.afterChange((doc, ops) => {
@@ -46,7 +64,9 @@ export function activate(api) {
     const model = scan(doc);
     if (!model.devices.length && !model.wires.length) return;
     updateXrefs(doc, model);
+    if (model.links.length) updateLinks(doc, model);
     if (ops.some((o) => touchesWire(o) || touchesDot(doc, o))) updateDots(doc, model, netlist(model));
+    if (model.cables.length && ops.some((o) => touchesWire(o) || touchesCable(o))) updateCoreMarks(doc, scan(doc), io);   // MW.296
   });
 
   // ---------------------------------------------------------------------------------------------- symbols
@@ -75,7 +95,7 @@ export function activate(api) {
     return list[Number(yes(r2)) - 1]?.key || null;
   }
 
-  async function placeSymbol(c, key, { at = null, blk: given = null, label = null } = {}) {
+  async function placeSymbol(c, key, { at = null, blk: given = null, label = null, block = null } = {}) {
     const doc = c.doc, std = settings.std;
     const blk = given || symbolBlock(key, std);
     const what = label || t('sym.' + key);
@@ -98,6 +118,13 @@ export function activate(api) {
       const tag = String(r ?? '').trim() || lastOf.coilTag;
       if (tag) { attrs.TAG = tag.startsWith('-') || tag.startsWith('=') || tag.startsWith('+') ? tag : '-' + tag; lastOf.coilTag = attrs.TAG; }
     }
+    // MW.524: a terminal block of 2 to 4 levels: ask the levels, place level 1 here and offer the others on the next clicks
+    let levels = 1;
+    if (s.role === 'terminal') {
+      if (block) { levels = block.levels; attrs.TAG = block.tag; attrs.P1 = block.no + '.' + block.level; }
+      else if (!at && !given) { const r = await c.string(t('ask.levels'), { default: '1' }); levels = Math.min(4, Math.max(1, Math.floor(Number(String(r ?? '').trim()) || 1))); }
+      if (levels > 1) attrs.LEVELS = String(levels);
+    }
     let made;
     doc.change('ELSYMBOL', () => {
       ensureBlock(doc, blk);
@@ -113,6 +140,13 @@ export function activate(api) {
     const now = doc.get(made.id);
     if (s.role === 'coil' && now?.attrs?.TAG) lastOf.coilTag = now.attrs.TAG;
     c.print(t('done.symbol', { what, tag: now?.attrs?.TAG || t('none') }));
+    if (s.role === 'terminal' && levels > 1 && !block && now) {
+      const m1 = /^(.*)\.\d+$/.exec(String(now.attrs?.P1 || ''));
+      for (let l = 2; m1 && l <= levels; l++) {
+        const b = { tag: now.attrs.TAG, no: m1[1], level: l, levels };
+        if (!(await placeSymbol(c, key, { label: t('ask.nextlevel', { label: b.no + '.' + l }), block: b }))) break;
+      }
+    }
     return now;
   }
 
@@ -196,8 +230,9 @@ export function activate(api) {
   });
 
   cmd('ELTAG', [], async (c) => {
-    const r = await c.keyword(t('ask.tag', { scheme: t('scheme.' + settings.tagScheme) }), { options: [opt('N', t('opt.untagged')), opt('A', t('opt.retag')), opt('S', t('opt.scheme'))], default: 'N' });
+    const r = await c.keyword(t('ask.tag', { scheme: t('scheme.' + settings.tagScheme) }), { options: [opt('N', t('opt.untagged')), opt('A', t('opt.retag')), opt('S', t('opt.scheme')), opt('T', t('opt.renumber'))], default: 'N' });
     const k = yes(r);
+    if (k === 'T') { let n = 0; c.doc.change('ELTAG', () => { n = renumberStrips(c.doc, scan(c.doc)); }); c.print(t('done.renumber', { n })); return; }
     if (k === 'S') { settings.tagScheme = settings.tagScheme === 'path' ? 'sequential' : 'path'; save(); c.print(t('done.scheme', { scheme: t('scheme.' + settings.tagScheme) })); return; }
     if (k !== 'N' && k !== 'A') return;
     const doc = c.doc;
@@ -206,60 +241,217 @@ export function activate(api) {
     c.print(t('done.tag', { n: res.tagged.length, terminals: res.terminals }));
   });
 
+  const io = { get: (e) => { try { const d = e && e.xd ? api.data.get(e) : null; return d && typeof d === 'object' ? d : null; } catch { return null; } }, set: (e, v) => api.data.set(e, v) };   // MW.59
+
   cmd('ELUPDATE', ['ELU'], async (c) => {
     const doc = c.doc;
-    let x = 0, d = { added: 0, removed: 0 };
-    doc.change('ELUPDATE', () => { const m = scan(doc); x = updateXrefs(doc, m); d = updateDots(doc, m, netlist(m)); });
-    c.print(t('done.update', { xrefs: x, added: d.added, removed: d.removed }));
+    let x = 0, d = { added: 0, removed: 0 }, ln = 0, pr = null;
+    doc.change('ELUPDATE', () => {
+      const m = scan(doc); x = updateXrefs(doc, m); ln = updateLinks(doc, m);
+      const m2 = scan(doc), nl = netlist(m2);
+      d = updateDots(doc, m2, nl);
+      updateCoreMarks(doc, scan(doc), io);   // MW.296
+      const ps = settingsOf(m2, io);
+      if (ps.on || m2.wires.some((w) => io.get(w.e)?.pm)) pr = applyProtective(doc, m2, nl, ps, io);
+    });
+    c.print(t('done.update', { xrefs: x, added: d.added, removed: d.removed }) + (ln ? ' ' + t('done.update-links', { n: ln }) : '')
+      + (pr ? ' ' + t('done.update-protective', { n: pr.changed + pr.reverted }) + (pr.hand ? ' ' + t('done.update-hand', { n: pr.hand }) : '') : ''));
+  }, { noRepeat: true });
+
+  cmd('ELPROTECT', ['ELPE'], async (c) => {
+    const doc = c.doc;
+    const m = scan(doc), cur = settingsOf(m, io);
+    if (!cur.carrier) { c.print(t('err.protect-nosheet')); return; }
+    const r = await c.keyword(t('ask.protect', { state: t(cur.on ? 'opt.on' : 'opt.off'), pe: cur.pe, pen: cur.pen }), { options: [opt('O', t('opt.on')), opt('F', t('opt.off')), opt('E', t('opt.protect-pe')), opt('N', t('opt.protect-pen'))], default: cur.on ? 'F' : 'O' });
+    const k = yes(r);
+    let patch = null;
+    if (k === 'O') patch = { on: true };
+    else if (k === 'F') patch = { on: false };
+    else if (k === 'E' || k === 'N') {
+      const known = new Set([...LINETYPES, ...(doc.linetypes ? [...doc.linetypes.keys()].map((x) => String(x).toUpperCase()) : [])]);
+      const v = String(await c.string(t('ask.protect.type', { types: LINETYPES.join(', ') }), { default: k === 'E' ? cur.pe : cur.pen }) ?? '').trim().toUpperCase();
+      if (!v) return;
+      if (!known.has(v)) { c.print(t('err.protect-type', { name: v })); return; }
+      patch = k === 'E' ? { pe: v } : { pen: v };
+    }
+    if (!patch) return;
+    doc.change('ELPROTECT', () => { writeSettings(doc, scan(doc), io, patch); });
+    const now = settingsOf(scan(doc), io);
+    c.print(t('done.protect', { state: t(now.on ? 'opt.on' : 'opt.off'), pe: now.pe, pen: now.pen }));
   }, { noRepeat: true });
 
   // ---------------------------------------------------------------------------------------------- sheets and reports
+  // MW.250: the columns of the lists. Kept in the drawing on a sheet frame; a drawing with no sheet yet keeps them in this tab until it has one.
+  const pendingCols = new WeakMap();   // doc → { meta, set }
+  const columnDefaults = () => listColumns(panelSchedule({ circuits: new Map(), boards: [] }, null).columns);
+  const columnSet = (doc, model) => { const p = pendingCols.get(doc); return storedColumns(model, io, columnDefaults()) ?? (p && p.meta === doc.meta ? p.set : {}); };
+  /** Inside a change that made a sheet: columns chosen before the drawing had one are written into it. */
+  const keepPending = (doc) => { const p = pendingCols.get(doc), model = scan(doc); if (p && p.meta === doc.meta && !storedColumns(model, io, columnDefaults())) writeColumns(doc, model, io, p.set); };
+  function chooseColumns(doc, set) {
+    const model = scan(doc);
+    if (!model.sheets.some((s) => s.frame)) { pendingCols.set(doc, { meta: doc.meta, set }); return 'tab'; }
+    let done = false;
+    doc.change('ELCOLUMNS', () => { done = writeColumns(doc, scan(doc), io, set); });
+    if (done) pendingCols.delete(doc);
+    return done ? 'drawing' : '';
+  }
+
+  // MW.297: the parts catalog. Kept in the drawing on the sheet frames; a drawing with no sheet yet keeps it in this tab until it has one.
+  const pendingCat = new WeakMap();   // doc → { meta, cat }
+  const catalogOf = (doc, model = scan(doc)) => { const p = pendingCat.get(doc); return CAT.stored(model, io) ?? (p && p.meta === doc.meta ? p.cat : []); };
+  /** Inside a change that made a sheet: a catalog made before the drawing had one is written into it. */
+  const keepPendingCat = (doc) => { const p = pendingCat.get(doc), model = scan(doc); if (p && p.meta === doc.meta && p.cat.length && CAT.stored(model, io) === null && CAT.write(doc, model, io, p.cat)) pendingCat.delete(doc); };
+  /** Keep a catalog: 'drawing' | 'tab' | '' (does not fit). Call inside a change when `inChange`. */
+  function writeCatalog(doc, cat, inChange = false) {
+    const model = scan(doc);
+    if (!model.sheets.some((s) => s.frame)) { pendingCat.set(doc, { meta: doc.meta, cat }); return 'tab'; }
+    let ok = false;
+    const go = () => { ok = CAT.write(doc, scan(doc), io, cat); };
+    if (inChange) go(); else doc.change('ELCATALOG', go);
+    if (ok) pendingCat.delete(doc);
+    return ok ? 'drawing' : '';
+  }
+  const catNames = (cat, ids) => ids.map((id) => cat.find((l) => l.id === id)?.type || id).join(', ');
+  function catalogDialog(c) {
+    const doc = c.doc;
+    if (typeof document === 'undefined') { c.print(t('columns.nodialog')); return; }
+    const save = (cat) => { const w = writeCatalog(doc, cat); if (!w) return t('err.catalog-fit'); c.host.redraw?.(); return true; };
+    const dlg = openCatalogDialog({
+      document, fileName: (doc.meta.name || 'Drawing1').replace(/\.[^.]+$/, '') + ' ' + t('cat.file') + '.csv',
+      cat: () => catalogOf(doc), usage: () => CAT.usage(scan(doc), catalogOf(doc)),
+      add: (f) => { const r = CAT.add(catalogOf(doc), f); return r.ok ? save(r.cat) : t(r.key, r.vars); },
+      edit: (id, f) => { const r = CAT.edit(catalogOf(doc), id, f); return r.ok ? save(r.cat) : t(r.key, r.vars); },
+      remove: (id) => save(CAT.remove(catalogOf(doc), id)),
+      csvText: () => CAT.toCsv(catalogOf(doc)),
+      importCsv: (text) => { const r = CAT.fromCsv(text, catalogOf(doc)); if (!r.ok) return t(r.key); const s = save(r.cat); return s === true ? t('cat.imported', { added: r.added, updated: r.updated, skipped: r.skipped, extra: r.extraNames.length }) : s; },
+      takeOver: () => {
+        const m = scan(doc), cat = catalogOf(doc, m);
+        const r = CAT.takeOver(m, cat, (k) => t('sym.' + k));
+        if (!r.assign.length) return t('cat.take.none');
+        let w = '', n = 0;
+        doc.change('ELCATALOG', () => { w = writeCatalog(doc, r.cat, true); if (w) n = CAT.link(doc, r.assign); });
+        if (!w) return t('err.catalog-fit');
+        c.host.redraw?.();
+        return t('cat.take.done', { lines: r.added.length, devices: n }) + r.near.map((x) => '\n' + t('cat.near', { order: x.order, types: catNames(r.cat, x.ids) })).join('');
+      },
+      pickFile: async () => (await pickFiles('.csv,.txt'))[0] || null,
+      download,
+    });
+    return dlg;
+  }
+  cmd('ELCATALOG', ['ELCAT'], async (c) => { catalogDialog(c); }, { noRepeat: true });
+
   cmd('ELSHEET', [], async (c) => {
-    const r = await c.keyword(t('ask.sheet.size'), { options: Object.keys(FRAMES).map((k) => opt(k, k)), default: 'A3' });
+    const doc = c.doc;
+    const here = () => scan(doc).sheets.find((s) => s.frame && s.space.map === doc.entities) || null;
+    const on = doc.inModel ? null : here();
+    const r = await c.keyword(t('ask.sheet.size'), { options: [...Object.keys(FRAMES).map((k) => opt(k, k)), ...(on ? [opt('T', t('opt.sheet-info'))] : [])], default: 'A3' });
     const size = yes(r);
+    const types = SHEET_TYPES.filter((k) => k !== 'cover').map((k) => t('shtype.' + k)).join(', ');
+    // type and description are both optional: Enter leaves them as they are, a single dot empties one
+    const askInfo = async (cur) => {
+      const ask = async (prompt, now) => { const v = String(await c.string(prompt, { default: now }) ?? '').trim(); return v === '.' ? '' : v || now; };
+      return { type: await ask(t('ask.sheet.type', { list: types }), sheetTypeName(cur.SHTYPE || '')), desc: await ask(t('ask.sheet.desc'), String(cur.SHDESC || '')) };
+    };
+    if (size === 'T' && on) {
+      const info = await askInfo(on.attrs);
+      const now = here();
+      if (!now) return;
+      doc.change('ELSHEET', () => setSheetInfo(doc, now.space.map.get(now.frame.id), now.space.map, info));
+      const s = here();
+      c.print(t('done.sheet-info', { sheet: s.number, type: sheetTypeName(s.attrs.SHTYPE || '') || t('none'), desc: s.attrs.SHDESC || t('none') }));
+      return;
+    }
     if (!FRAMES[size]) return;
     const title = String(await c.string(t('ask.sheet.title'), { default: '' }) ?? '').trim();
-    const doc = c.doc;
-    const prev = scan(doc).sheets.find((s) => s.frame);
+    const info = await askInfo({});
+    const prev = firstSheet(scan(doc));
     const keep = prev ? { PROJECT: prev.attrs.PROJECT || '', PLANT: prev.attrs.PLANT || '', LOC: prev.attrs.LOC || '', DRAWN: prev.attrs.DRAWN || '' } : {};
     let layout;
-    doc.change('ELSHEET', () => { layout = addSheet(doc, { size, values: { ...keep, TITLE: title } }); });
+    doc.change('ELSHEET', () => {
+      layout = addSheet(doc, { size, values: { ...keep, TITLE: title } });
+      const frame = [...layout.entities.values()].find((e) => e.type === 'insert');
+      setSheetInfo(doc, frame, layout.entities, info);
+      if (!prev) { const m = scan(doc); if (!settingsOf(m, io).has) writeSettings(doc, m, io, { on: true }); }   // a new drawing starts with protective line types on (MW.59)
+      keepPending(doc); keepPendingCat(doc);
+    });
     doc.setSpace(layout);
     c.host.zoomExtents?.();
     c.print(t('done.sheet', { name: layout.name }));
   }, { noRepeat: true });
 
-  const REPORTS = { S: ['sheets', (m) => sheetList(m)], T: ['terminals', (m) => terminalPlan(m)], C: ['cables', (m) => cableList(m)], P: ['parts', (m) => partsList(m)] };
+  const REPORTS = { S: ['sheets', (m) => sheetList(m)], T: ['terminals', (m) => terminalPlan(m)], C: ['cables', (m) => cableList(m)], P: ['parts', (m) => partsList(m)], X: ['xrefs', (m) => xrefList(m)], N: ['potentials', (m) => potentialOverview(m)],
+    O: ['cover', (m) => coverSheet(m)], D: ['devices', (m) => deviceList(m)], I: ['plc', (m) => plcList(m)] };
+  const BOOK = ['O', 'S', 'D', 'T', 'C', 'P', 'I', 'X', 'N'];   // the workbook's order: the front matter first
+  const listOf = (doc, fn, model = scan(doc)) => { model.catalog = catalogOf(doc, model); return applyColumns(fn(model), columnSet(doc, model)); };
+  const allLists = (doc) => { const m = scan(doc); return BOOK.map((k) => listOf(doc, REPORTS[k][1], m)); };   // one sheet per list, an empty list keeps its header
+  const xlsxBytes = (doc) => writeXlsx(workbookSheets(allLists(doc)), { title: doc.meta?.name || t('report.workbook') });
+  let lastList = 'parts';
+
+  function columnsDialog(c) {
+    const doc = c.doc;
+    if (typeof document === 'undefined') { c.print(t('columns.nodialog')); return; }
+    const defaults = columnDefaults(), model = scan(doc);
+    const names = Object.fromEntries([...defaults.keys()].map((id) => [id, id === 'panel' ? t('report.panel', { board: '' }).trim() : t('report.' + id)]));
+    openColumnsDialog({
+      document, defaults, names, set: columnSet(doc, model), list: lastList,
+      note: t(model.sheets.some((s) => s.frame) ? 'columns.note' : 'columns.note.nosheet'),
+      fileName: (doc.meta.name || 'Drawing1').replace(/\.[^.]+$/, '') + ' ' + t('columns.file') + '.json',
+      download, pickFile: async () => (await pickFiles('.json'))[0] || null,
+      onOk: (set) => {
+        const where = chooseColumns(doc, set);
+        if (!where) return t('columns.toobig');
+        c.host.redraw?.();
+        c.print(t(where === 'tab' ? 'columns.kept.tab' : 'columns.kept'));
+        return true;
+      },
+    });
+  }
+
   cmd('ELREPORT', ['ELR'], async (c) => {
-    const r = await c.keyword(t('ask.report'), { options: Object.entries(REPORTS).map(([k, [n]]) => opt(k, t('report.' + n))), default: 'P' });
-    const which = REPORTS[yes(r)];
+    const r = await c.keyword(t('ask.report'), { options: [...Object.entries(REPORTS).map(([k, [n]]) => opt(k, t('report.' + n))), opt('L', t('opt.columns'))], default: 'P' });
+    const k = yes(r);
+    if (k === 'L') { columnsDialog(c); return; }
+    const which = REPORTS[k];
     if (!which) return;
-    const r2 = await c.keyword(t('ask.output'), { options: [opt('D', t('opt.sheets')), opt('V', t('opt.csv'))], default: 'D' });
+    if (which[0] !== 'cover') lastList = which[0];
+    const r2 = await c.keyword(t('ask.output'), { options: [opt('D', t('opt.sheets')), opt('V', t('opt.csv')), opt('E', t('opt.xlsx'))], default: 'D' });
     const how = yes(r2);
     const doc = c.doc;
-    const rep = which[1](scan(doc));
-    if (!rep.rows.length) { c.print(t('report.empty', { title: rep.title })); return; }
+    if (how === 'E') { download(xlsxName(doc), await xlsxBytes(doc), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); c.print(t('done.xlsx', { n: BOOK.length })); return; }
+    const model = scan(doc);
+    const rep = listOf(doc, which[1], model);
+    if (which[0] === 'cover' ? !model.sheets.length : !rep.rows.length) { c.print(t('report.empty', { title: rep.title })); return; }
     if (how === 'V') { download(csvName(doc, rep.title), '﻿' + toCsv(rep), 'text/csv'); c.print(t('done.csv', { title: rep.title, n: rep.rows.length })); return; }
     if (how !== 'D') return;
+    if (which[0] === 'cover') {
+      let cover;
+      doc.change('ELREPORT', () => { cover = addCoverSheet(doc, scan); keepPending(doc); });
+      doc.setSpace(cover.layout);
+      c.host.zoomExtents?.();
+      c.print(t(cover.replaced ? 'done.cover.again' : 'done.cover', { n: cover.report.rows.find((x) => x.key === 'sheets').value }));
+      return;
+    }
     let made;
-    const first = scan(doc).sheets.find((s) => s.frame);
-    doc.change('ELREPORT', () => { made = addReportSheets(doc, rep, { values: first ? { PROJECT: first.attrs.PROJECT || '', PLANT: first.attrs.PLANT || '', LOC: first.attrs.LOC || '' } : {} }); });
+    const first = firstSheet(model);
+    doc.change('ELREPORT', () => { made = addReportSheets(doc, rep, { breakOn: k === 'T' ? 'strip' : '', values: first ? { PROJECT: first.attrs.PROJECT || '', PLANT: first.attrs.PLANT || '', LOC: first.attrs.LOC || '' } : {} }); keepPending(doc); });
     doc.setSpace(made[0]);
     c.host.zoomExtents?.();
     c.print(t('done.report', { title: rep.title, n: rep.rows.length, sheets: made.length }));
   }, { noRepeat: true });
 
-  for (const [k, [n, fn]] of Object.entries(REPORTS)) {
-    void k;
-    api.files.exporter({ id: n + '-csv', label: t('export.csv', { title: t('report.' + n) }), extension: 'csv', mime: 'text/csv', write: (doc) => '﻿' + toCsv(fn(scan(doc))) });
+  for (const [n, fn] of Object.values(REPORTS)) {
+    api.files.exporter({ id: n + '-csv', label: t('export.csv', { title: t('report.' + n) }), extension: 'csv', mime: 'text/csv', write: (doc) => '﻿' + toCsv(listOf(doc, fn)) });
   }
+  api.files.exporter({ id: 'electrical-xlsx', label: t('export.xlsx'), extension: 'xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', write: (doc) => xlsxBytes(doc) });
 
   cmd('ELCHECK', ['ELC'], async (c) => {
     const doc = c.doc;
-    const found = runChecks(doc, scan(doc));
+    const m0 = scan(doc);
+    const found = runChecks(doc, m0, { catalog: catalogOf(doc, m0) });
     if (!found.length) { c.print(t('done.check.clean')); return; }
-    const errors = found.filter((f) => f.level === 'error').length;
-    c.print(t('done.check', { errors, warnings: found.length - errors }));
+    const errors = found.filter((f) => f.level === 'error').length, notes = found.filter((f) => f.level === 'info').length;
+    c.print(t('done.check', { errors, warnings: found.length - errors - notes }) + (notes ? ' ' + t('done.check.notes', { n: notes }) : ''));
     found.forEach((f, i) => c.print((i + 1) + '. ' + t('level.' + f.level) + ': ' + f.message));
     for (;;) {
       const n = await c.number(t('ask.check.zoom', { n: found.length }), { none: true });
@@ -448,13 +640,80 @@ export function activate(api) {
     if (!b || b.option) return;
     const tag = String(await c.string(t('ask.cable.tag', { def: nextCableTag(doc) })) ?? '').trim() || nextCableTag(doc);
     const type = String(await c.string(t('ask.cable.type'), { default: '' }) ?? '').trim();
+    // MW.296: how the cores are named (default: the last used)
+    const kinds = [...SCHEMES, 'none'];
+    const sr = yes(await c.keyword(t('ask.cable.scheme', { def: t('opt.scheme-' + lastOf.scheme) }), { options: kinds.map((k, i) => opt(String(i + 1), t('opt.scheme-' + k))), default: String(kinds.indexOf(lastOf.scheme) + 1) }));
+    const scheme = kinds[Number(sr) - 1] || lastOf.scheme;
+    lastOf.scheme = scheme;
     doc.change('ELCABLE', () => {
       ensureBlock(doc, helperBlock('cable'));
       // the line across the wires is the cable; its tag sits at the second point
       doc.add({ type: 'line', layer: 'EL-CABLE', color: null, x1: a.x, y1: a.y, x2: b.x, y2: b.y });
       doc.add({ type: 'insert', block: 'EL_CABLE', x: b.x, y: b.y, sx: 1, sy: 1, rot: 0, layer: 'EL-CABLE', attrs: { TAG: tag, TYPE: type, CORES: '', LENGTH: '' } });
+      if (scheme !== 'none') {
+        const m = scan(doc), cab = m.cables.find((k) => k.tag === tag && Math.hypot(k.b.x - b.x, k.b.y - b.y) < 0.5);
+        if (cab) { doc.update(cab.id, { ...cab.e, attrs: { ...cab.e.attrs, ...schemeAttrs(scheme, cableCores(m, cab).length) } }, cab.space.map); updateCoreMarks(doc, scan(doc), io); }
+      }
     });
     c.print(t('done.cable', { tag }));
+  });
+
+  // ---------------------------------------------------------------------------------------------- function text over paths (MW.60)
+  cmd('ELFUNCTEXT', ['ELF'], async (c) => {
+    const doc = c.doc;
+    const lines = String(await c.string(t('ask.functext'), { default: '' }) ?? '').split('|').map((x) => x.trim()).filter(Boolean).slice(0, 4);
+    if (!lines.length) { c.print(t('err.functext-empty')); return; }
+    const a = await c.point(t('ask.functext.from'));
+    if (!a || a.option) return;
+    c.preview((cur) => [{ type: 'line', x1: a.x, y1: a.y, x2: cur.x, y2: a.y }]);
+    const b = await c.point(t('ask.functext.to'), { base: a });
+    c.preview(null);
+    if (!b || b.option) return;
+    const x0 = Math.min(a.x, b.x), w = Math.abs(b.x - a.x);
+    let made;
+    doc.change('ELFUNCTEXT', () => {
+      ensureBlock(doc, helperBlock('functext'));
+      doc.add({ type: 'line', layer: 'EL-SYMBOL', color: null, x1: x0, y1: a.y, x2: x0 + w, y2: a.y });
+      made = doc.add({ type: 'insert', block: 'EL_FUNCTEXT', x: x0, y: a.y, sx: 1, sy: 1, rot: 0, layer: 'EL-SYMBOL', attrs: { TEXT: lines[0] || '', TEXT2: lines[1] || '', TEXT3: lines[2] || '', TEXT4: lines[3] || '', W: String(Math.round(w * 1000) / 1000) } });
+    });
+    const f = scan(doc).functexts.find((x) => x.e.id === (made?.id ?? made));
+    c.print(t('done.functext', { from: f?.span?.[0] ?? '?', to: f?.span?.[1] ?? '?', sheet: f?.sheet.number ?? '?' }));
+    return made;
+  });
+
+  // ---------------------------------------------------------------------------------------------- continuation arrows (MW.58)
+  cmd('ELLINK', ['ELL'], async (c) => {
+    const doc = c.doc;
+    const m0 = scan(doc), nl0 = netlist(m0);
+    const r0 = await c.point(t('ask.link.end'));
+    if (!r0 || r0.option) return;
+    // the wire end nearest the click, and the way the wire arrives there
+    let best = null;
+    for (const w of m0.wires) {
+      if (w.space.map !== doc.entities) continue;
+      for (const [i, q] of [[0, w.pts[0]], [1, w.pts[w.pts.length - 1]]]) {
+        const d2 = (q.x - r0.x) ** 2 + (q.y - r0.y) ** 2;
+        if (d2 <= SNAP * SNAP && (!best || d2 < best.d2)) best = { d2, w, q, from: i === 0 ? w.pts[1] : w.pts[w.pts.length - 2] };
+      }
+    }
+    if (!best) { c.print(t('err.link-end')); return; }
+    const used = [...new Set(m0.links.map((l) => l.name).filter(Boolean))];
+    const wn = netNumber(m0, nl0, nl0.netOfWire.get(best.w.uid));
+    const offer = [...used, ...(wn && !used.includes(wn) ? [wn] : [])];
+    const name = String(await c.string(t('ask.link.name', { list: offer.slice(0, 8).join(', ') || t('none') }), { default: used[used.length - 1] || '' }) ?? '').trim();
+    if (!name) return;
+    const rot = Math.atan2(best.q.y - best.from.y, best.q.x - best.from.x);   // the arrow points on, away from the wire
+    let made;
+    doc.change('ELLINK', () => {
+      const blk = helperBlock('link');
+      ensureBlock(doc, blk);
+      const up = uprightAttloc(blk, rot);
+      made = doc.add({ type: 'insert', block: 'EL_LINK', x: best.q.x, y: best.q.y, sx: 1, sy: 1, rot, layer: 'EL-SYMBOL', attrs: { NAME: name, TO: '', FUNC: '', LOC: '' }, ...(up ? { attloc: up } : {}) });
+      const m = scan(doc);
+      updateLinks(doc, m);
+    });
+    c.print(t('done.link', { name }));
+    return made;
   });
 
   // ---------------------------------------------------------------------------------------------- installation plans
@@ -608,13 +867,68 @@ export function activate(api) {
     c.print(t('pv.done', { n: lay.symbols.length, w: lay.wires.length }));
   }, { noRepeat: true });
 
+  // ---------------------------------------------------------------------------------------------- ELONELINE (0.12 EC.2)
+  // A single-line diagram from the schematic's power circuit (lib/oneline.js): plain lines and text on a new sheet, not symbols, so nothing is
+  // counted twice. It does not follow the schematic: run it again after a change.
+  cmd('ELONELINE', ['ELOL'], async (c) => {
+    const doc = c.doc, model = scan(doc);
+    const plan = onelinePlan(model, netlist(model));
+    if (!plan.counts.devices) { c.print(t('oneline.none')); return; }
+    const first = firstSheet(model);
+    const made = placeOneline(doc, plan, { title: t('oneline.title'), note: t('oneline.note'), words: { supply: t('oneline.supply'), control: t('oneline.control') },
+      values: first ? { PROJECT: first.attrs.PROJECT || '', PLANT: first.attrs.PLANT || '', LOC: first.attrs.LOC || '', DRAWN: first.attrs.DRAWN || '' } : {} });
+    doc.setSpace(made);
+    c.host.zoomExtents?.();
+    c.print(t('oneline.done', { devices: plan.counts.devices, links: plan.counts.links, buses: plan.counts.buses, supplies: plan.counts.supplies, sheet: made.name }));
+  }, { noRepeat: true });
+
+  // ---------------------------------------------------------------------------------------------- the electrical exchange (0.12 EC.2 for EC.5)
+  // Boards, circuits, cables and loads in the `cadcraft-electrical-exchange` format the Low-voltage calculation add-on defines (lib/elecx).
+  // Each board, circuit and load keeps a made id in its own add-on data, so a renamed circuit is still the same circuit on the other side;
+  // the first export writes those ids (one undo step).
+  const newXid = () => { let x = ''; for (let i = 0; i < 10; i++) x += '0123456789abcdefghijklmnopqrstuvwxyz'[Math.floor(Math.random() * 36) % 36]; return 'el-' + x; };
+  function exchangeOf(doc) {
+    const model = scan(doc), inst = installation(doc, model);
+    const pending = [], seen = new Set();
+    const idOf = (item, _kind, peek = false) => {
+      const cur = api.data.get(item.e);
+      if (cur && typeof cur.xid === 'string' && cur.xid && !seen.has(cur.xid)) { seen.add(cur.xid); return cur.xid; }
+      if (peek) return cur?.xid || '';
+      const id = newXid();
+      seen.add(id); pending.push([item, id]);
+      return id;
+    };
+    const plan = onelinePlan(model, netlist(model));
+    const schematic = { cables: model.cables.map((k) => ({ tag: k.tag, type: String(k.attrs.TYPE || ''), cores: String(k.attrs.CORES || ''), length: String(k.attrs.LENGTH || '') })),
+      devices: plan.nodes.filter((n) => n.kind !== 'bus').map((n) => ({ tag: n.tag, kind: n.kind, desc: n.desc, part: n.part })) };
+    const r = buildExchange({ doc, model, inst, lengths: cableLengths(doc, model, inst), idOf, file: doc.meta?.name || '', at: new Date().toISOString(), schematic });
+    if (r.doc && pending.length) doc.change('ELEXCHANGE', () => { for (const [item, id] of pending) { const e = doc.get(item.id, item.space.map) || item.e; doc.update(item.id, api.data.set(e, { ...(api.data.get(e) || {}), xid: id }), item.space.map); } });
+    return r;
+  }
+  function exchangeApply(doc, incoming) {
+    const inst = installation(doc, scan(doc));
+    let r = { changed: 0, unknown: 0 };
+    doc.change('ELEXCHANGE', () => { r = applyExchange(doc, inst, incoming, (item) => api.data.get(item.e)?.xid || ''); });
+    return t('exchange.applied', { n: r.changed, unknown: r.unknown });
+  }
+  api.files.exporter({ id: 'exchange', label: t('export.exchange'), extension: 'json', mime: 'application/json', write: (doc) => { const r = exchangeOf(doc); if (!r.doc) throw new Error(t('exchange.none')); return JSON.stringify(r.doc, null, 1); } });
+  if (typeof window !== 'undefined') {
+    // what the Low-voltage calculation add-on calls (docs/0.12-sessions/electro-lowvolt.md): the object, or null when the drawing has no boards
+    const give = () => (api.doc ? exchangeOf(api.doc).doc : null);
+    const take = (incoming) => (api.doc ? exchangeApply(api.doc, incoming) : '');
+    window.ccElectricalExchange = give;
+    window.ccElectricalExchangeApply = take;
+    api.onDeactivate(() => { if (window.ccElectricalExchange === give) delete window.ccElectricalExchange; if (window.ccElectricalExchangeApply === take) delete window.ccElectricalExchangeApply; });
+  }
+
   cmd('ELPANEL', [], async (c) => {
     const doc = c.doc;
     const model = scan(doc);
     const inst = installation(doc, model);
     const boards = inst.boards.length ? inst.boards : [null];
     const lengths = cableLengths(doc, model, inst);
-    const reps = boards.map((b) => panelSchedule(inst, b, lengths)).filter((r) => r.rows.length > 4);
+    const set = columnSet(doc, model);
+    const reps = boards.map((b) => ({ id: 'panel', ...panelSchedule(inst, b, lengths) })).filter((r) => r.rows.length > 4).map((r) => applyColumns(r, set));
     if (!reps.length) { c.print(t('panel.none')); return; }
     const r2 = await c.keyword(t('ask.output'), { options: [opt('D', t('opt.sheets')), opt('V', t('opt.csv')), opt('L', t('opt.list'))], default: 'L' });
     const how = yes(r2);
@@ -642,8 +956,8 @@ export function activate(api) {
   // The toolbar group is opt-in (Settings › CadCraft › Electrical): CadCraft's toolbar keeps its two rows at 1440 px. The
   // right panel's Electrical section always has every action.
   const ACTIONS = [['ELSYMBOL', 'ui.symbol', 'bi-lightning-charge'], ['ELWIRE', 'ui.wire', 'bi-bezier2'], ['ELNUMBER', 'ui.number', 'bi-123'], ['ELCHECK', 'ui.check', 'bi-check2-square'],
-    ['ELTAG', 'ui.tag'], ['ELUPDATE', 'ui.update'], ['ELSHEET', 'ui.sheet'], ['ELREPORT', 'ui.report'], ['ELCABLE', 'ui.cable'], ['ELSTANDARD', 'ui.standard'],
-    ['ELINSTALL', 'ui.install'], ['ELCIRCUIT', 'ui.circuit'], ['ELROUTE', 'ui.route'], ['ELPANEL', 'ui.panel'], ['ELBALANCE', 'ui.balance']];
+    ['ELTAG', 'ui.tag'], ['ELUPDATE', 'ui.update'], ['ELSHEET', 'ui.sheet'], ['ELREPORT', 'ui.report'], ['ELCABLE', 'ui.cable'], ['ELLINK', 'ui.link'], ['ELFUNCTEXT', 'ui.functext'], ['ELPROTECT', 'ui.protect'], ['ELSTANDARD', 'ui.standard'],
+    ['ELINSTALL', 'ui.install'], ['ELCIRCUIT', 'ui.circuit'], ['ELROUTE', 'ui.route'], ['ELPANEL', 'ui.panel'], ['ELBALANCE', 'ui.balance'], ['ELONELINE', 'ui.oneline']];
   let bar = null;
   function showToolbar(on) {
     if (bar) { for (const n of bar) n?.remove?.(); bar = null; }
@@ -669,6 +983,13 @@ export function activate(api) {
     const doc = api.doc;
     const m = doc ? scan(doc) : null;
     const facts = mk('p', 'el-facts', m ? t('panel.facts', { sheets: m.sheets.filter((s) => s.frame).length, devices: m.devices.length, wires: m.wires.length, std: t('std.' + settings.std) }) : '');
+    const prot = m && !settingsOf(m, io).has && settingsOf(m, io).carrier && (m.devices.length || m.wires.length) ? mk('p', 'el-protect') : null;   // MW.59: an older drawing, setting off: one line offers it
+    if (prot) {
+      prot.append(t('panel.protect-offer') + ' ');
+      const b = mk('button', 'btn-line btn-sm-cc el-act', t('opt.on')); b.type = 'button'; b.setAttribute('data-el-protect', 'on');
+      b.addEventListener('click', () => { doc.change('ELPROTECT', () => { writeSettings(doc, scan(doc), io, { on: true }); }); refreshPanel(); });
+      prot.append(b);
+    }
     const acts = mk('div', 'el-actions');
     acts.style.cssText = 'display:flex;flex-wrap:wrap;gap:0.25rem;margin:0.5rem 0 0.75rem';   // add-ons bring no stylesheet: layout only, the look is CadCraft's buttons
     for (const [command, label] of ACTIONS) {
@@ -685,16 +1006,18 @@ export function activate(api) {
     for (const g of GROUPS) {
       const det = mk('details');
       det.append(mk('summary', '', t('group.' + g)));
+      const wrap = mk('div', 'el-sym-row'); wrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:0.25rem;margin:0.25rem 0 0.5rem';
       for (const s of SYMBOLS.filter((x) => x.group === g)) {
-        const b = mk('button', 'btn-link-cc el-sym', t('sym.' + s.key));
+        const b = mk('button', 'btn-line btn-sm-cc el-sym', t('sym.' + s.key));   // 0.12: the same small button as the actions above (btn-link-cc is the site's class: the browser's grey button showed)
         b.type = 'button';
         b.setAttribute('data-el-symbol', s.key);
         b.addEventListener('click', () => { lastOf.symbol = s.key; api.commands.run('ELSYMBOL').catch(() => {}); setTimeout(() => { if (api.engine?.waiting) api.engine.text(s.key); }, 0); });
-        det.append(b);
+        wrap.append(b);
       }
+      det.append(wrap);
       list.append(det);
     }
-    el.replaceChildren(facts, acts, list);
+    el.replaceChildren(...[facts, prot, acts, list].filter(Boolean));
   }
 
   api.ui.settingsSection({ id: 'electrical', title: t('ui.group'), render: (fs) => renderSettings(fs), reset: () => { Object.assign(settings, DEFAULTS); save(); showToolbar(settings.toolbar); } });
@@ -708,7 +1031,7 @@ export function activate(api) {
       s.addEventListener('change', () => { settings[key] = s.value === 'true' ? true : s.value === 'false' ? false : s.value; save(); });
       return s;
     };
-    const text = (key) => { const i = d.createElement('input'); i.type = 'text'; i.value = String(settings[key] ?? ''); i.setAttribute('data-el-setting', key); i.addEventListener('change', () => { settings[key] = i.value.trim() || DEFAULTS[key]; save(); }); return i; };
+    const text = (key) => { const i = d.createElement('input'); i.type = 'text'; i.className = 'field-cc'; i.value = String(settings[key] ?? ''); i.setAttribute('data-el-setting', key); i.addEventListener('change', () => { settings[key] = i.value.trim() || DEFAULTS[key]; save(); }); return i; };
     const tb = select('toolbar', [['false', t('off')], ['true', t('on')]]);
     tb.addEventListener('change', () => showToolbar(settings.toolbar));
     row(t('set.toolbar'), tb);
@@ -736,10 +1059,26 @@ export function activate(api) {
     const lone = ents.length === 1 ? ents[0] : null;
     const info = () => { const m = scan(doc); return { m, d: lone && m.devices.find((x) => x.e === lone || (x.id === lone.id && x.space.map.get(lone.id) === lone)) }; };
     if (['coil', 'contact', 'device', 'plc', 'terminal'].includes(role)) {
-      const out = [attr('TAG'), attr('FUNC'), attr('LOC'), attr('DESC')];
-      if (role === 'terminal') out.splice(1, 0, attr('P1', 'text', { label: t('prop.termno') }));
-      if (role === 'plc') out.push(attr('ADDR'));
-      out.push(attr('MFR'), attr('PART'), attr('ORDER'));
+      const out = [attr('TAG'), attr('FUNC'), attr('LOC'), attr('DESC'), attr('DESC2'), attr('DESC3'), attr('DESC4')];
+      if (role === 'terminal') { out.splice(1, 0, attr('P1', 'text', { label: t('prop.termno') })); out.push(attr('BRIDGE', 'bool', { label: t('prop.bridge') })); }
+      if (role === 'plc') out.push(attr('ADDR'), attr('CTRL'), attr('SLOT'), attr('DTYPE'), attr('SYMBOL'));
+      const cat = catalogOf(doc);
+      const picked = lone ? CAT.byId(cat, String(lone.attrs?.[CAT.ATTR] ?? '').trim()) : null;
+      if (picked) {   // MW.297: the part comes from the catalog line, read only; clearing the pick gives the typed fields back
+        const from = (K, f) => ({ key: K.toLowerCase(), kind: 'ro', label: t('prop.' + K.toLowerCase()) + ' (' + t('prop.from-catalog') + ')', get: () => CAT.partOf(lone, cat)[f] });
+        out.push(from('MFR', 'maker'), from('PART', 'partNo'), from('ORDER', 'orderNo'));
+        out.splice(out.findIndex((x) => x.key === 'desc') + 1, 0, { key: 'catdesc', kind: 'ro', label: t('prop.desc') + ' (' + t('prop.from-catalog') + ')', get: () => picked.description });
+      } else out.push(attr('MFR'), attr('PART'), attr('ORDER'));
+      if (cat.length || ents.some((e) => e.attrs?.[CAT.ATTR])) {
+        out.push({ key: 'catalog', kind: 'choice', label: t('prop.catalog'), choices: () => [['', t('none')], ...cat.map((l) => [l.id, [l.type, l.maker, l.orderNo].filter(Boolean).join(' · ')])],
+          get: (e) => String(e.attrs?.[CAT.ATTR] ?? ''), set: (e, v) => { CAT.ensureAttdef(doc, e.block); return { ...e, attrs: { ...(e.attrs || {}), [CAT.ATTR]: String(v ?? '') } }; } });
+      }
+      // MW.48: External and Second drawing (ticks), Poles (a whole number 1 to 9; a multi-pole symbol draws its own poles)
+      if (role === 'coil' || role === 'contact') out.push(attr('EXT', 'bool', { label: t('prop.ext') }));
+      out.push(attr('REP', 'bool', { label: t('prop.rep') }));
+      if (role !== 'terminal' && role !== 'plc' && !ents.some((e) => readMeta(doc.blocks.get(e.block))?.poles)) {
+        out.push(attr('POLES', 'num', { min: 0, max: 9, label: t('prop.poles'), set: (e, v) => { const n = Math.round(Number(v)); return { ...e, attrs: { ...(e.attrs || {}), POLES: n >= 1 ? String(Math.min(n, 9)) : '' } }; } }));
+      }
       if (lone) {
         out.push({ key: 'designation', kind: 'ro', label: t('prop.designation'), get: () => { const { d } = info(); return d ? d.fullTag || t('none') : ''; } });
         out.push({ key: 'place', kind: 'ro', label: t('prop.place'), get: () => { const { d } = info(); return d ? '/' + d.place : ''; } });
@@ -749,6 +1088,31 @@ export function activate(api) {
       return out;
     }
     if (role === 'wireno') return [attr('WIRENO'), attr('LOCK', 'bool')];
+    if (role === 'cable') {   // MW.296: type, core scheme, the marks, one name and color per core
+      const out = [attr("TYPE", "text", { label: t("prop.cable") }), attr("CORES"), attr("LENGTH")];
+      const findCable = (e) => { const m = scan(doc); return { m, c: m.cables.find((x) => x.e === e || (x.id === e.id && x.space.map.get(e.id) === e)) }; };
+      out.push({ key: 'scheme', kind: 'choice', label: t('prop.scheme'), choices: () => [['none', t('scheme.none')], ...SCHEMES.map((k) => [k, t('scheme.' + k)])],
+        get: (e) => schemeOf(e.attrs) || 'none',
+        set: (e, v) => { const { m, c } = findCable(e); ensureBlock(doc, helperBlock('cable')); return { ...e, attrs: { ...(e.attrs || {}), ...schemeAttrs(v, c ? cableCores(m, c).length : 0) } }; } });
+      out.push({ key: 'coremarks', kind: 'bool', label: t('prop.coremarks'), get: (e) => String(e.attrs?.COREMARKS) === '0', set: (e, v) => ({ ...e, attrs: { ...(e.attrs || {}), COREMARKS: v ? '0' : '' } }) });
+      if (lone && schemeOf(lone.attrs)) {
+        const { m, c } = findCable(lone);
+        const n = Math.max(c ? cableCores(m, c).length : 0, splitList(lone.attrs.CORENAMES).length);
+        const listSet = (K, i) => (e, v) => {
+          const l = splitList(e.attrs?.[K]);
+          const base = K === 'CORENAMES' ? defaultNames(schemeOf(e.attrs), n) : [];
+          while (l.length < n) l.push(base[l.length] || '');
+          l[i] = String(v ?? '').replace(/[,\u0000-\u001f]/g, ' ').trim().slice(0, 12);
+          return { ...e, attrs: { ...(e.attrs || {}), [K]: l.join(',') } };
+        };
+        for (let i = 0; i < n; i++) {
+          out.push({ key: 'core' + i, kind: 'text', label: t('prop.core', { n: i + 1 }), get: (e) => splitList(e.attrs?.CORENAMES)[i] ?? '', set: listSet('CORENAMES', i) });
+          out.push({ key: 'corecolor' + i, kind: 'text', label: t('prop.corecolor', { n: i + 1 }), get: (e) => splitList(e.attrs?.CORECOLORS)[i] ?? '', set: listSet('CORECOLORS', i) });
+        }
+      }
+      return out;
+    }
+    if (role === 'functext') return [attr('TEXT'), attr('TEXT2'), attr('TEXT3'), attr('TEXT4'), attr('W', 'num', { min: 0 })];
     if (role === 'wire') {
       if (!lone) return [];
       return [{ key: 'wireno', kind: 'ro', label: t('prop.wireno'), get: (e) => {
@@ -782,6 +1146,7 @@ export function activate(api) {
     return '-W' + n;
   }
   const csvName = (doc, title) => (doc.meta.name || 'Drawing1').replace(/\.[^.]+$/, '') + ' ' + title.replace(/[\\/:*?"<>|]+/g, '-') + '.csv';
+  const xlsxName = (doc) => (doc.meta.name || 'Drawing1').replace(/\.[^.]+$/, '') + ' ' + t('report.workbook') + '.xlsx';
   function download(name, text, mime) {
     if (typeof document === 'undefined') return;
     const url = URL.createObjectURL(new Blob([text], { type: mime }));
@@ -809,6 +1174,7 @@ export function relevant(doc, ops) {
   }
   return false;
 }
+const touchesCable = (o) => [o.before, o.after].some((e) => e && e.type === 'insert' && e.block === 'EL_CABLE');
 const touchesWire = (o) => [o.before, o.after].some((e) => e && (e.type === 'line' || e.type === 'poly') && isWireLayer(e.layer)) || !!o.layouts;
 const touchesDot = (doc, o) => [o.before, o.after].some((e) => e && e.type === 'insert' && (e.block === 'EL_DOT' || readMeta(doc.blocks.get(e.block))?.pins?.length));
 

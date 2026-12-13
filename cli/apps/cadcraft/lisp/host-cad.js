@@ -15,12 +15,40 @@
  *   tblnext / tblsearch / tblobjname     textbox · osnap · redraw
  */
 import { limitsOf, limitsPatch } from '../limits.js';   // 0.8 D8.2
+import { isRegistered, registerApp, registered, room, ownOf } from '../xdata.js';   // ORS2.11
+import { propsXdata } from '../dwg-props.js';
 import { toPairs, fromPairs, matchFilter, dxfType, layerPairs, blockPairs, ltypePairs, viewPairs, namePairs, I } from './dxflist.js';
 import { lassoHits } from '../lasso.js';
+import { findName as findStyle } from '../textstyles.js';
 import { entityBounds, textLayout, snapPoints, SNAP_KINDS } from '../geom.js';
 import { t } from '../i18n.js';
 import { vlaCall } from './vla-host.js';
+import { curveCall, NOT_A_CURVE } from './curve.js';   // MW.173: vlax-curve-…
 import { activeUcs, toWorld as ucsToWorld, toUcs, vecToWorld, vecToUcs } from '../ucs.js';
+import { aciHex } from '../doc.js';   // MW.411: grdraw / grvecs colours
+
+/**
+ * MW.411: the vectors of a grvecs list in the order given: [colour, [x y z], [x y z], colour, [x y z], [x y z] …] → [{ from, to, color }]
+ * (a pair of points with no colour before it keeps the colour before). `trans` is a 4 x 4 matrix (4 rows of 4) applied to the points.
+ * A list that is not in this shape is an error (a message the LISP side turns into its own).
+ */
+export function parseVecs(list, trans = null) {
+  if (!Array.isArray(list)) throw new Error('bad argument type: listp');   // i18n-ignore (an error code the LISP side turns into its own message)
+  const m = Array.isArray(trans) ? trans : null;
+  if (m && (m.length !== 4 || m.some((r) => !Array.isArray(r) || r.length !== 4 || r.some((v) => typeof v !== 'number')))) throw new Error('bad argument type: 4x4 matrix');   // i18n-ignore
+  const isPt = (v) => Array.isArray(v) && v.length >= 2 && v.length <= 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
+  const tr = (v) => { const [x, y, z = 0] = v; return m ? [0, 1, 2].map((k) => m[k][0] * x + m[k][1] * y + m[k][2] * z + m[k][3]) : [x, y, z]; };
+  const out = [];
+  let color = 7;
+  for (let i = 0; i < list.length;) {
+    const v = list[i];
+    if (typeof v === 'number') { color = v; i++; continue; }
+    if (!isPt(v) || !isPt(list[i + 1])) throw new Error('bad argument type: grvecs list');   // i18n-ignore
+    out.push({ from: tr(v), to: tr(list[i + 1]), color });
+    i += 2;
+  }
+  return out;
+}
 
 export const PAUSE = '\\';
 const OSNAP_OVERRIDE = /^_?(non|none|end|endp|mid|int|cen|nea|per|qua|tan|ins|nod|app|ext|par|gcen|mtp)$/i;
@@ -45,7 +73,7 @@ export function parseKeywords(spec) {
 /** A routine's prompt ("\nSelect block [Name/Exit] <Exit>: ") as the command line shows it (the Engine adds ":"). */
 export const cleanPrompt = (msg, dflt) => (typeof msg === 'string' && msg.trim() ? msg.replace(/^[\s\n]+/, '').replace(/\s*:?\s*$/, '') : dflt);
 
-const SYSVARS_RO = new Set(['CMDACTIVE', 'CTAB', 'DWGNAME', 'DWGPREFIX', 'EXTMIN', 'EXTMAX', 'ACADVER', 'PRODUCT', 'PLATFORM', 'DATE', 'CDATE', 'MILLISECS', 'LASTPOINT', 'VIEWCTR', 'VIEWSIZE', 'SCREENSIZE', 'UNDOCTL', 'TILEMODE']);
+const SYSVARS_RO = new Set(['CMDACTIVE', 'DWGNAME', 'DWGPREFIX', 'EXTMIN', 'EXTMAX', 'ACADVER', 'PRODUCT', 'PLATFORM', 'DATE', 'CDATE', 'MILLISECS', 'LASTPOINT', 'VIEWCTR', 'VIEWSIZE', 'SCREENSIZE', 'UNDOCTL']);
 const SYSVAR_DEFAULTS = {
   CMDECHO: I(1), OSMODE: I(4133), ORTHOMODE: I(0), SNAPMODE: I(0), GRIDMODE: I(0), FILEDIA: I(1), CMDDIA: I(1), EXPERT: I(0), PICKFIRST: I(1),
   PICKADD: I(2), HIGHLIGHT: I(1), PDMODE: I(0), PDSIZE: 0, AUNITS: I(0), AUPREC: I(0), ANGBASE: 0, ANGDIR: I(0), DIMZIN: I(0), ELEVATION: 0,
@@ -68,6 +96,8 @@ export class CadHost {
     this.nested = null;          // a command (command …) started and that still runs: { name, done, error, promise }
     this.deleted = new Map();    // entdel'd objects (entdel again restores): id → { entity, map }
     this.tblPos = new Map();     // tblnext position per table
+    this.temp = [];              // MW.411: grdraw / grvecs lines (world units) while a routine runs
+    this.tempFn = null;
     this.making = null;          // entmake BLOCK … ENDBLK: { name, base, entities, attdefs }
   }
   get c() { return this.engine.c; }
@@ -322,7 +352,7 @@ export class CadHost {
       pickIds([a[0].e]);
       return;
     }
-    E.text(String(a));
+    E.text(String(a), { script: true });   // OPT.1: a routine types the built-in English option letters, never the person's own
   }
 
   cmdActive() { return this.nested ? 1 : 0; }
@@ -444,6 +474,23 @@ export class CadHost {
         doc.change('SETVAR', () => doc.setMeta(n === 'AUNITS' ? { aunits: v } : { auprec: v }));
         return true;
       }
+      // CTAB / TILEMODE open the model or a sheet, as clicking its tab does (not an edit: not undone). A sheet's name
+      // is matched without case; a name that is no sheet is refused.
+      case 'CTAB': {
+        const s = String(v ?? '').trim();
+        const lay = /^model$/i.test(s) ? null : doc.layouts.find((l) => l.name.toUpperCase() === s.toUpperCase());
+        if (lay === undefined) return { error: 'bad value' };   // i18n-ignore (an error code the LISP side turns into its own message)
+        this.openSpace(lay);
+        return true;
+      }
+      case 'TILEMODE': {
+        if (v !== 0 && v !== 1) return { error: 'bad value' };   // i18n-ignore (an error code)
+        if (v === 1) { this.openSpace(null); return true; }
+        if (doc.layout) return true;
+        if (!doc.layouts.length) return { error: 'bad value' };   // i18n-ignore (an error code: no sheet to open)
+        this.openSpace(doc.layouts.find((l) => l.name === this.lastSheet) || doc.layouts[0]);
+        return true;
+      }
       case 'ERRNO': this.errno = v | 0; return true;
       case 'TRIMEXTENDMODE': if (v !== 0 && v !== 1) return { error: 'bad value' }; this.engine.trimMode = v === 0 ? 'standard' : 'quick'; return true;   // i18n-ignore (an error code)
       case 'DIMSCALE': case 'DIMTXT': case 'DIMASZ': if (!(v > 0)) return { error: 'bad value' }; doc.current.dim = { ...doc.current.dim, [{ DIMSCALE: 'scale', DIMTXT: 'txt', DIMASZ: 'asz' }[n]]: v }; return true;   // i18n-ignore (an error code the LISP side turns into its own message, or DXF data)
@@ -454,6 +501,13 @@ export class CadHost {
         { const old = this.sys.get(n); const wantInt = isI(old); if (wantInt && !Number.isInteger(v)) return { error: 'bad value' }; this.sys.set(n, wantInt ? I(v) : value); }   // i18n-ignore (an error code the LISP side turns into its own message, or DXF data)
         return true;
     }
+  }
+
+  /** Open the model (null) or a sheet, and let the window redraw its corner indicator as -LAYOUT Set does. */
+  openSpace(lay) {
+    if (this.doc.layout) this.lastSheet = this.doc.layout.name;
+    this.doc.setSpace(lay);
+    this.ui?.applyCorner?.();
   }
 
   // ---- objects ----
@@ -470,14 +524,26 @@ export class CadHost {
     if (this.doc.blockEdit && this.doc.entities.has(id)) return { e: this.doc.entities.get(id), map: this.doc.entities, space: 'Model' };
     return null;
   }
-  entget(id) {
+  /** MW.173: one vlax-curve- function on an object given as { e: entity name } or { vla: handle }. */
+  curve(op, ref, args = []) {
+    const id = ref && ref.vla ? (ref.vla.kind === 'Ent' ? vlaCall(this, 'toEname', ref.vla) : null) : ref?.e;
+    const f = id === null || id === undefined ? null : this.find(id);
+    return f ? curveCall(f.e, op, args) : { error: NOT_A_CURVE };
+  }
+  /** `apps`: the application names (wildcards) of entget's optional list: their extended data comes back as the -3 group (ORS2.11). */
+  entget(id, apps = []) {
     const sub = this.subOf(id);
     if (sub) return sub.pairs;
     const f = this.find(id);
     if (!f) return null;
-    if (f.block) return toPairs(f.e, { ename: id, owner: 'B:' + f.block.name });
-    return toPairs(f.e, { ename: id, handle: this.handle(id), space: f.space });
+    const xd = Array.isArray(apps) && apps.length ? { xdApps: apps.map(String), xdOwn: ownOf(f.e, propsXdata) } : {};
+    if (f.block) return toPairs(f.e, { ename: id, owner: 'B:' + f.block.name, ...xd });
+    return toPairs(f.e, { ename: id, handle: this.handle(id), space: f.space, ...xd });
   }
+  /** ORS2.11: REGAPP → 'added' | 'exists' | { error }. */
+  regapp(name) { const r = registerApp(this.doc, name); return r.error ? r : r.added ? 'added' : 'exists'; }
+  /** ORS2.11: XDROOM → the bytes of extended data an object can still take, or null. */
+  xdroom(id) { const f = this.find(id); return f ? room(f.e) : null; }
 
   // ---- a block reference's attributes as ATTRIB objects, then a SEQEND (what entnext walks after an INSERT) ----
   /** The tags an INSERT shows as ATTRIBs: its block's non-constant definitions with a value, then values with no definition. */
@@ -528,7 +594,7 @@ export class CadHost {
     }
     const f = this.find(eref.e);
     if (!f) return { error: 'not found' };   // i18n-ignore (an error code the LISP side turns into its own message, or DXF data)
-    const r = fromPairs(pairs, f.e, { blockExists: (n) => this.doc.blocks.has(n) });
+    const r = fromPairs(pairs, f.e, { blockExists: (n) => this.doc.blocks.has(n), isRegistered: (n) => isRegistered(this.doc, n), styleName: (n) => findStyle(this.doc, n) });   // ORS2.11
     if (r.error) return r;
     if (f.block) {
       const ents = f.block.entities.slice();
@@ -565,7 +631,7 @@ export class CadHost {
       doc.setLayer(name, { color: Math.abs(col) || 7, on: col >= 0, frozen: !!(fl & 1), locked: !!(fl & 4) });
       return { made: 'layer' };
     }
-    const r = fromPairs(pairs, null, { layer: doc.current.layer, color: doc.current.color, textHeight: doc.current.textHeight, blockExists: (n) => doc.blocks.has(n) });
+    const r = fromPairs(pairs, null, { layer: doc.current.layer, color: doc.current.color, textHeight: doc.current.textHeight, blockExists: (n) => doc.blocks.has(n), isRegistered: (n) => isRegistered(doc, n), styleName: (n) => findStyle(doc, n) });   // ORS2.11
     if (r.error) return r;
     if (this.making) { this.making.entities.push(r.entity); return { made: 'member' }; }
     const space = pairs.find(([c]) => c === 410)?.[1];
@@ -626,7 +692,7 @@ export class CadHost {
       case 'VIEW': return (doc.views || []).map((v) => ({ name: v.name, pairs: viewPairs(v) }));
       case 'STYLE': return [{ name: 'Standard', pairs: [...namePairs('STYLE', 'Standard'), [40, 0], [41, 1], [3, 'txt']] }];
       case 'DIMSTYLE': return [{ name: 'Standard', pairs: namePairs('DIMSTYLE', 'Standard') }];
-      case 'APPID': return ['ACAD', 'CADCRAFT'].map((n) => ({ name: n, pairs: namePairs('APPID', n) }));
+      case 'APPID': return ['ACAD', 'CADCRAFT', ...registered(doc)].map((n) => ({ name: n, pairs: namePairs('APPID', n) }));
       case 'VPORT': return [{ name: '*Active', pairs: namePairs('VPORT', '*Active') }];
       case 'UCS': return (doc.ucsNamed || []).map((u) => ({ name: u.name, pairs: [...namePairs('UCS', u.name), [10, [u.x, u.y, 0]], [11, [Math.cos(u.ang), Math.sin(u.ang), 0]], [12, [-Math.sin(u.ang), Math.cos(u.ang), 0]]] }));
       default: return null;
@@ -678,7 +744,57 @@ export class CadHost {
     }
     return best ? [best.x, best.y, 0] : null;
   }
-  redraw() { this.ui.preview?.([]); return true; }
+  /**
+   * MW.411: follow the pointer. { track } → the next event as plain data: [5, [x y z]] a move (only with track), [3, [x y z]] a click,
+   * [2, code] a typed character, [11, 0] Enter or Space, [25, 0] a right-click. Points are in the UCS, as getpoint gives them.
+   */
+  async grread(o = {}) {
+    this.beforeInput?.();
+    this.errno = 0;
+    this.syncTemp();
+    const ev = await this.c.raw({ track: !!o.track });
+    const uc = activeUcs(this.doc);
+    const pt = (p) => { const q = toUcs(uc, p); return [q.x, q.y, 0]; };
+    switch (ev.type) {
+      case 'move': return [{ i: 5 }, pt(ev.point)];
+      case 'pick': return [{ i: 3 }, pt(ev.point)];
+      case 'key': return [{ i: 2 }, { i: ev.code }];
+      case 'menu': return [{ i: 25 }, { i: 0 }];
+      default: return [{ i: 11 }, { i: 0 }];
+    }
+  }
+  /** MW.411: the temporary vectors (grdraw, grvecs): lines kept here, shown through the engine's preview, never in the drawing. */
+  addTemp(segs) {
+    const uc = activeUcs(this.doc);
+    const w = (v) => ucsToWorld(uc, { x: v[0], y: v[1] });
+    for (const s of segs) {
+      const a = w(s.from), b = w(s.to), col = s.color;
+      const own = Number.isInteger(col) && col >= 0 && col <= 255 && col !== 7 ? aciHex(col) : null;   // 7, a number over 255 or below 0 (highlighted): the preview's own colour
+      this.temp.push({ type: 'line', x1: a.x, y1: a.y, x2: b.x, y2: b.y, ...(own && own !== 'ink' ? { pcolor: own } : {}) });
+    }
+    this.syncTemp();
+    return true;
+  }
+  grdraw(o = {}) {
+    const ok = (v) => Array.isArray(v) && v.length >= 2 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
+    if (!ok(o.from) || !ok(o.to)) throw new Error('bad argument type: point');   // i18n-ignore (an error code the LISP side turns into its own message)
+    return this.addTemp([{ from: o.from, to: o.to, color: o.highlight ? -1 : vnum(o.color) }]);
+  }
+  grvecs(o = {}) { return this.addTemp(parseVecs(o.list, o.trans)); }
+  /** The temporary lines go (redraw, the end of a run, an error, Esc): the engine's preview keeps only what a command put there. */
+  clearTemp() {
+    const had = this.temp.length > 0;
+    this.temp.length = 0;
+    if (had) this.syncTemp();
+  }
+  syncTemp() {
+    const e = this.engine;
+    if (!e) return;
+    if (this.temp.length) { this.tempFn ||= () => this.temp.slice(); e.c.preview(this.tempFn); }   // again each time: the overlay shows the new lines at once
+    else if (this.tempFn && e.previewFn === this.tempFn) e.c.preview(null);
+    else this.ui.preview?.([]);
+  }
+  redraw() { this.clearTemp(); this.ui.preview?.(this.engine?.previewFn && this.ui.cursor ? this.engine.preview(this.ui.cursor) : []); return true; }
   /** vla.js: properties, methods and collections of the drawing's objects (vla-host.js). */
   vla(op, h, ...args) { return vlaCall(this, op, h, args); }
   alert(msg) { return this.ui.choose ? this.ui.choose({ title: t('lisp.alert.title'), text: String(msg), buttons: [['cancel', t('lisp.alert.ok'), 'btn-plot']] }).then(() => true) : (this.print(String(msg)), true); }

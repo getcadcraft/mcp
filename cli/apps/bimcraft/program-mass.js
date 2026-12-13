@@ -15,6 +15,7 @@
  *       the envelope and under the height cap, and one floor-count steeper (a smaller footprint) when that still fits. Same input, same answer.
  *   civilMass(option, { unitPerMm }) → { name, pts: [{ x, y }], floors, floorHeight, use }       the shape CivilCraft's massing.js cleanMass reads
  *   buildOption(option, { typeKey }) → op for IfcEditor.modelChange   levels, walls round the footprint on every level and a floor slab, ONE undo step
+ *   buildOptionIn(w, option, { typeKey })   the same inside a writer in hand (mass-options.js developOption)
  */
 import { op, settleFor } from './model-ops.js';
 import { readLevels, addLevel } from './model-levels.js';
@@ -22,11 +23,33 @@ import { addWall } from './model-walls.js';
 import { addFloor } from './model-slabs.js';
 import { inv4, apply4, val } from './ifc-util.js';
 import { insidePoint } from './model-site-mass.js';
+import { ringArea as area } from './geom2d.js';   // shared helpers (0.11 PERF.74; tools/perf/util-copies.mjs)
 
 export const DEFAULTS = { efficiency: 0.8, floorHeight: 3200, maxFloors: 40 };
 const M2 = 1e6;
+import { makeMsg } from './words.js';
+/* i18n-ignore-start: the English source of the keys below */
+export const MESSAGES = {
+  'programmass.row_skipped': 'skipped a row without a positive area and count: {name}',
+  'programmass.room': 'Room',
+  'programmass.shape_bar': 'Long bar',
+  'programmass.shape_block': 'Block',
+  'programmass.shape_tower': 'Square tower',
+  'programmass.shape_ell': 'L-shape',
+  'programmass.shape_court': 'U round a court',
+  'programmass.defaults_note': 'Defaults for the person to review: {pct}% of a floor is usable rooms, floors {height} mm.',
+  'programmass.no_rooms': 'The program has no rooms with an area.',
+  'programmass.envelope_not_polygon': 'The envelope is not a polygon with an area.',
+  'programmass.option_floor': '{name}, {n} floor',
+  'programmass.option_floors': '{name}, {n} floors',
+  'programmass.rooms_not_placed': 'These rooms do not fit on one floor and are not placed: {rooms}.',
+  'programmass.no_fit': '{name}: no fit inside the envelope.',
+  'programmass.no_fit_capped': '{name}: no fit inside the envelope under the height cap of {cap} mm.',
+  'programmass.program_too_big': 'The program needs {gross} m² gross; the envelope is {envelope} m² and at most {floors} floors fit under the cap. Reduce the program, raise the cap or widen the envelope.',
+};
+/* i18n-ignore-end */
+const msg = makeMsg(MESSAGES);
 const cleanText = (s, n) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, n);
-const area = (P) => { let s = 0; for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; };
 const anticlockwise = (P) => (area(P) < 0 ? [...P].reverse() : P);
 
 /** The program, cleaned: [{ name, count, area_m2 }]; bad rows dropped and said. */
@@ -34,8 +57,8 @@ export function cleanProgram(raw) {
   const rows = [], notes = [];
   for (const r of Array.isArray(raw) ? raw.slice(0, 500) : []) {
     const count = Math.round(Number(r?.count ?? 1)), a = Number(r?.area_m2);
-    if (!r || !(a > 0) || !(count >= 1) || count > 1000 || a > 100000) { notes.push('skipped a row without a positive area and count: ' + cleanText(r?.name, 40)); continue; }
-    rows.push({ name: cleanText(r.name, 60) || 'Room', count, area_m2: a, ground: !!r.ground });
+    if (!r || !(a > 0) || !(count >= 1) || count > 1000 || a > 100000) { notes.push(msg('programmass.row_skipped', { name: cleanText(r?.name, 40) })); continue; }
+    rows.push({ name: cleanText(r.name, 60) || msg('programmass.room'), count, area_m2: a, ground: !!r.ground });
   }
   return { rows, notes };
 }
@@ -106,7 +129,7 @@ const TEMPLATES = {
   ell: [[0, 0], [3, 0], [3, 1], [1, 1], [1, 2.2], [0, 2.2]],
   court: [[0, 0], [3, 0], [3, 2.2], [2, 2.2], [2, 1], [1, 1], [1, 2.2], [0, 2.2]],
 };
-const SHAPES = [['bar', 3, 'Long bar'], ['block', 1.6, 'Block'], ['tower', 1, 'Square tower'], ['ell', 0, 'L-shape'], ['court', 0, 'U round a court']];
+const SHAPES = () => [['bar', 3, msg('programmass.shape_bar')], ['block', 1.6, msg('programmass.shape_block')], ['tower', 1, msg('programmass.shape_tower')], ['ell', 0, msg('programmass.shape_ell')], ['court', 0, msg('programmass.shape_court')]];
 
 /** The template scaled to `want` mm², whose corners and edge points are all inside the envelope with none of its corners inside the shape; the one nearest the middle, or null. */
 function fitTemplate(P, key, want) {
@@ -138,15 +161,15 @@ function fitTemplate(P, key, want) {
 
 export function massingOptions({ program, envelope, floorHeight = DEFAULTS.floorHeight, heightCap = 0, efficiency = DEFAULTS.efficiency, maxFloors = DEFAULTS.maxFloors } = {}) {
   const T = programTotals(program, { efficiency });
-  const notes = [...T.notes, 'Defaults for the person to review: ' + Math.round(T.efficiency * 100) + '% of a floor is usable rooms, floors ' + floorHeight + ' mm.'];
-  if (!T.rooms) return { totals: T, options: [], notes: [...notes, 'The program has no rooms with an area.'], error: 'noprogram' };
+  const notes = [...T.notes, msg('programmass.defaults_note', { pct: Math.round(T.efficiency * 100), height: floorHeight })];
+  if (!T.rooms) return { totals: T, options: [], notes: [...notes, msg('programmass.no_rooms')], error: 'noprogram' };
   const env = Array.isArray(envelope) ? anticlockwise(envelope.filter((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) : [];
-  if (env.length < 3 || Math.abs(area(env)) < 1e6) return { totals: T, options: [], notes: [...notes, 'The envelope is not a polygon with an area.'], error: 'noenvelope' };
+  if (env.length < 3 || Math.abs(area(env)) < 1e6) return { totals: T, options: [], notes: [...notes, msg('programmass.envelope_not_polygon')], error: 'noenvelope' };
   const envArea = Math.abs(area(env));
   const capFloors = Math.min(Math.max(1, Math.floor(maxFloors)), heightCap > 0 ? Math.max(1, Math.floor(heightCap / floorHeight)) : 200);
   const required = T.gross * M2;
   const options = [], seen = new Set();
-  for (const [key, ratio, name] of SHAPES) {
+  for (const [key, ratio, name] of SHAPES()) {
     let steps = 0;
     for (let n = 1; n <= capFloors && steps < 2; n++) {
       const want = required / n;
@@ -161,17 +184,17 @@ export function massingOptions({ program, envelope, floorHeight = DEFAULTS.floor
       const { stack, over } = stackRooms(T.rows, n, (foot / M2) * T.efficiency);
       const rounded = pts.map((q) => [Math.round(q[0]), Math.round(q[1])]);
       options.push({
-        key: id, name: name + ', ' + n + (n === 1 ? ' floor' : ' floors'), shape: key, pts: rounded, floors: n, floorHeight, height: n * floorHeight,
+        key: id, name: msg(n === 1 ? 'programmass.option_floor' : 'programmass.option_floors', { name, n }), shape: key, pts: rounded, floors: n, floorHeight, height: n * floorHeight,
         footprint_m2: Math.round(foot / 1e4) / 100, gross_m2: Math.round(gross * 100) / 100, required_m2: Math.round(T.gross * 100) / 100, surplus_m2: Math.round((gross - T.gross) * 100) / 100,
         coverage: Math.round((foot / envArea) * 1000) / 1000, fits: over.length === 0, stack,
-        notes: over.length ? ['These rooms do not fit on one floor and are not placed: ' + [...new Set(over)].join(', ') + '.'] : [],
+        notes: over.length ? [msg('programmass.rooms_not_placed', { rooms: [...new Set(over)].join(', ') })] : [],
       });
       if (steps === 1 && n >= capFloors) break;
     }
-    if (steps === 0) notes.push(name + ': no fit inside the envelope' + (heightCap > 0 ? ' under the height cap of ' + heightCap + ' mm' : '') + '.');
+    if (steps === 0) notes.push(msg(heightCap > 0 ? 'programmass.no_fit_capped' : 'programmass.no_fit', { name, cap: heightCap }));
   }
   options.sort((a, b) => a.floors - b.floors || b.footprint_m2 - a.footprint_m2);
-  if (!options.length) notes.push('The program needs ' + Math.round(T.gross) + ' m² gross; the envelope is ' + Math.round(envArea / M2) + ' m² and at most ' + capFloors + ' floors fit under the cap. Reduce the program, raise the cap or widen the envelope.');
+  if (!options.length) notes.push(msg('programmass.program_too_big', { gross: Math.round(T.gross), envelope: Math.round(envArea / M2), floors: capFloors }));
   return { totals: { net: T.net, gross: T.gross, rooms: T.rooms, efficiency: T.efficiency }, options, notes, envelope_m2: Math.round(envArea / 1e4) / 100, capFloors };
 }
 
@@ -184,7 +207,12 @@ const refuse = (key) => { throw Object.assign(new Error(key), { key }); };
 /** The option as a building: levels up to its floor count, walls round the footprint on each (the footprint is the walls' outer face) and a floor slab. ONE undo step. */
 export function buildOption(option, { typeKey = 'ext-2x6' } = {}) {
   if (!option?.pts || option.pts.length < 3 || !(option.floors >= 1)) refuse('model.err.mass.shape');
-  return op((w) => {
+  return op((w) => buildOptionIn(w, option, { typeKey }));
+}
+/** The same inside a writer in hand (0.10 BK.44: mass-options.js develops a kept option with it, in its own undo step). */
+export function buildOptionIn(w, option, { typeKey = 'ext-2x6' } = {}) {
+  if (!option?.pts || option.pts.length < 3 || !(option.floors >= 1)) refuse('model.err.mass.shape');
+  {
     let levels = readLevels(w);
     if (!levels.length) refuse('model.err.nolevel');
     const base = levels[0].elevation;
@@ -213,7 +241,7 @@ export function buildOption(option, { typeKey = 'ext-2x6' } = {}) {
       floors.push(addFloor(w, { storey: l.id, seed: insidePoint(plan), mode: 'building', kind: 'concrete' }).id);
     }
     return { id: walls[0] ?? null, ids: [...walls, ...floors], made: new Map() };
-  });
+  }
 }
 
 /** Rooms typed or pasted from a spreadsheet: name, count, area, [ground]. Tab-separated (a pasted sheet) or comma-separated lines. */

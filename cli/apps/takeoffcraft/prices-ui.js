@@ -71,9 +71,9 @@ export function mountPrices(ctx) {
     const list = await ctx.host.openFile({ types: ctx.projectTypes });
     if (!list?.length) return;
     let json;
-    try { const f = await list[0].file(); json = JSON.parse(await f.text()); } catch { ctx.status(t('open.notjson', { file: list[0].name }), 10000); return; }
+    try { const f = await list[0].file(); json = JSON.parse(await f.text()); } catch { ctx.status(t('open.notjson', { file: list[0].name }), 10000); await ctx.host.recent.refused(list[0]); return; }   // Owner 2026-11-28: a file this app could not open leaves Recent files (host.recent.refused)
     const r = readProject(json);
-    if (!r.ok) { ctx.status(r.error, 10000); return; }
+    if (!r.ok) { ctx.status(r.error, 10000); await ctx.host.recent.refused(list[0]); return; }
     const key = jobKey(r.state) || ('j' + [...keyOf(r.state.name + list[0].name)].reduce((h, c) => (Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0), 2166136261).toString(16).padStart(8, '0') + '00000000');
     const was = count(store);
     const out = recordJob(load(), r.state, key);
@@ -105,20 +105,20 @@ export function mountPrices(ctx) {
     });
     const memRows = names.map(([k, r]) => { const st = statsOf(r); return el('li', { className: 'tc-learn-row', dataset: { pricesName: k } },
       el('div', { className: 'tc-learn-main' }, el('span', { className: 'tc-learn-name' }, r.name), el('span', { className: 'tc-learn-sub' }, (st.jobs === 1 ? t('eg68.row.one', { last: rates(st.last) }) : t('eg68.row', { last: rates(st.last), median: rates(st.median), n: st.jobs, min: formatRate(st.min), max: formatRate(st.max) })) + ' ' + t('eg68.per', { unit: r.unit }))),
-      el('div', { className: 'tc-learn-acts' }, el('button', { type: 'button', className: 'tc-iconbtn', title: t('eg68.forget', { name: r.name }), 'aria-label': t('eg68.forget', { name: r.name }), dataset: { pricesForget: k }, onclick: () => change((s) => forget(s, k)) }, icon('trash')))); });
+      el('div', { className: 'tc-learn-acts' }, el('button', { type: 'button', className: 'tc-iconbtn btn-icon-cc', title: t('eg68.forget', { name: r.name }), 'aria-label': t('eg68.forget', { name: r.name }), dataset: { pricesForget: k }, onclick: () => change((s) => forget(s, k)) }, icon('trash')))); });
     const section = (key, title, intro, list, empty, extra = null) => el('section', { className: 'tc-learn-sec', dataset: { pricesSec: key } }, el('h3', { className: 'tc-learn-h3' }, title), intro ? el('p', { className: 'tc-learn-intro' }, intro) : null, extra, list.length ? el('ul', { className: 'tc-learn-list' }, list) : el('p', { className: 'tc-learn-empty' }, empty));
     const on = el('input', { type: 'checkbox', checked: !store.off, dataset: { pricesOn: '' }, onchange: (e) => change((s) => ({ ...s, off: !e.target.checked })) });
     dlg.replaceChildren(
-      el('div', { className: 'tc-dialog-head' }, el('h2', { className: 'tc-h', id: 'tc-prices-h' }, t('eg68.h'))),
-      el('div', { className: 'tc-learn-body' },
+      el('div', { className: 'tc-dialog-head dlg-head-cc' }, el('h2', { className: 'tc-h', id: 'tc-prices-h' }, t('eg68.h'))),
+      el('div', { className: 'tc-learn-body dlg-body-cc' },
         el('p', { className: 'tc-learn-lead' }, t('eg68.lead')),
         el('div', { className: 'tc-learn-top' }, small(t('eg68.learn'), () => learnFrom(), { pricesLearn: '' }), el('label', { className: 'tc-check' }, on, ' ', t('eg68.on'))),
         store.off ? el('p', { className: 'tc-learn-note', role: 'note' }, t('eg68.off.note')) : null,
         section('here', t('eg68.here.h'), t('eg68.here.intro'), rows, t('eg68.here.empty'),
           el('div', { className: 'tc-learn-top' }, small(t('eg68.all', { n: unpriced.length }), () => priceAll(), { pricesAll: '' }, !unpriced.length))),
         section('all', t('eg68.all.h'), t('eg68.all.intro'), memRows, t('eg68.all.empty'))),
-      el('div', { className: 'tc-dialog-foot' },
-        el('button', { type: 'button', className: 'btn-line btn-sm-cc', dataset: { pricesClear: '' }, disabled: !names.length, onclick: async () => { if (await ask(root, { title: t('eg68.clear'), text: t('eg68.clear.text'), buttons: [['cancel', t('btn.cancel'), 'btn-line'], ['ok', t('eg68.clear'), 'btn-plot']] }) === 'ok') change((s) => clear(s)); } }, t('eg68.clear')),
+      el('div', { className: 'tc-dialog-foot dlg-foot-cc' },
+        el('button', { type: 'button', className: 'btn-line btn-sm-cc btn-danger', dataset: { pricesClear: '' }, disabled: !names.length, onclick: async () => { if (await ask(root, { title: t('eg68.clear'), text: t('eg68.clear.text'), buttons: [['cancel', t('btn.cancel'), 'btn-line'], ['ok', t('eg68.clear'), 'btn-plot btn-danger']] }) === 'ok') change((s) => clear(s)); } }, t('eg68.clear')),
         el('button', { type: 'button', className: 'btn-plot btn-sm-cc', onclick: () => dlg.close() }, t('btn.close'))));
   }
   model.on((why) => { if (dlg?.open && (why === 'change' || why === 'load')) render(); });

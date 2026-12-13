@@ -19,8 +19,12 @@
  */
 import { t } from './i18n.js';
 import { commandRegistry } from './commands.js';
-import { addPicture, freePictureName, pictureBlock, pictureFrame, picCorners, findPicture, picturesOf, pictureKey } from './pictures.js';
+import { addPicture, freePictureName, pictureBlock, pictureFrame, picCorners, findPicture, picturesOf, pictureKey, addPickedPictures, loadPicturesFrom, missingPictures } from './pictures.js';
+import { adjustOf, checkValue, withAdjust, isNeutral, KEYS, RANGES, NEUTRAL } from './picture-adjust.js';   // MW.87
+import { adjustViewports } from './viewport-adjust.js';   // MW.87
 import { insertMatrix, mApply } from './geom.js';
+import { layerForNew } from './kind-layers.js';   // MW.71
+import { mmPerUnit } from './blockcopy.js';   // 0.10 BK.8: a picture's remembered width is kept in mm
 import { placePastedPicture, readAreaClip, areaTakesPaste, areaSize, areaPlacement, areaBytes } from './pastepic.js';
 
 const def = commandRegistry.add, opt = commandRegistry.option;
@@ -42,8 +46,13 @@ def('IMAGEATTACH', ['IAT', 'IMAGEATT'], async (c) => {
   if (rec.error) { c.print(rec.error); return; }
   const at = await c.point(t('pic.prompt.corner', { file: rec.name }));
   if (!at || at.option) return;
-  const width = await c.distance(t('pic.prompt.width', { w: rec.w, h: rec.h }), { base: at, default: rec.w });
-  const W = typeof width === 'number' && width > 0 ? width : rec.w;
+  // 0.10 BK.8 (units on import): a picture has no units; the width typed here IS the question. The width given to this file before is
+  // offered (the shell's per-file memory, in mm, so it holds in a drawing of any units); nothing is placed at a size nobody gave.
+  const IU = typeof window !== 'undefined' ? window.ccImportUnits : null, mmU = mmPerUnit(c.doc.meta?.units), kept = IU && mmU ? IU.recallSize(f.name) : null;
+  const offer = kept ? Number((kept / mmU).toPrecision(9)) : rec.w;
+  const width = await c.distance(kept ? t('pic.prompt.width.kept', { w: rec.w, h: rec.h, width: offer }) : t('pic.prompt.width', { w: rec.w, h: rec.h }), { base: at, default: offer });
+  const W = typeof width === 'number' && width > 0 ? width : offer;
+  if (IU && mmU) IU.rememberSize(f.name, W * mmU);
   const ang = await c.angle(t('pic.prompt.angle'), { base: at, default: 0 });
   const a = typeof ang === 'number' ? ang : 0;
   const px = W / rec.w;
@@ -51,7 +60,7 @@ def('IMAGEATTACH', ['IAT', 'IMAGEATT'], async (c) => {
   const name = freePictureName(c.doc);
   c.doc.change('IMAGEATTACH', () => {
     c.doc.defineBlock(pictureBlock(name, pic));
-    c.doc.add({ type: 'insert', layer: c.doc.current.layer, color: null, block: name, x: at.x, y: at.y, sx: 1, sy: 1, rot: a });
+    c.doc.add({ type: 'insert', layer: layerForNew(c.doc, 'picture'), color: null, block: name, x: at.x, y: at.y, sx: 1, sy: 1, rot: a });
   });
   c.print(t('pic.attached', { file: rec.name, w: rec.w, h: rec.h }));
 }, { help: () => t('pic.help.attach') });
@@ -64,20 +73,29 @@ def('IMAGE', ['IM'], async (c) => {
   c.print(t('pic.list', { n: used.size, missing: missing.length }));
   for (const f of used.values()) c.print('  ' + t(findPicture(c.doc, f) ? 'pic.row.loaded' : 'pic.row.missing', { file: f }));
   if (!missing.length) return;
-  const files = await pickFiles(c, true);
+  // FX.613: the files themselves, or the folder that holds them (where the window can open a folder)
+  let how = 'F';
+  if (c.host.pickPictureFolder) {
+    const k = await c.keyword(t('pic.prompt.source'), { options: [opt('F', t('pic.opt.files')), opt('O', t('pic.opt.folder'))], default: 'F' });
+    const o = k?.option ?? k;
+    if (!o) return;
+    how = o;
+  }
   let n = 0;
-  for (const f of files) {
-    const k = pictureKey(f.name), stem = k.replace(/\.[a-z0-9]+$/, '');
-    // the exact name, else a file whose name contains the one the drawing names (eTransmit and other exports add a prefix)
-    const target = missing.find((m) => pictureKey(m) === k) || missing.find((m) => { const s = pictureKey(m).replace(/\.[a-z0-9]+$/, ''); return s.length >= 3 && stem.includes(s); });
-    if (!target) { c.print(t('pic.unused', { file: f.name })); continue; }
-    const rec = addPicture(c.doc, f.name, f.bytes);
-    if (rec.error) { c.print(rec.error); continue; }
-    if (pictureKey(target) !== k) picturesOf(c.doc).set(pictureKey(target), rec);   // known by the drawing's name too
-    n++;
+  if (how === 'O') {
+    const folder = await c.host.pickPictureFolder();
+    if (folder) n = await loadPicturesFrom(c.doc, folder);
+    if (!n && folder) c.print(t('pic.folder.none'));
+  } else {
+    const r = addPickedPictures(c.doc, await pickFiles(c, true));
+    n = r.n;
+    for (const f of r.unused) c.print(t('pic.unused', { file: f }));
+    for (const e of r.errors) c.print(e);
   }
   if (n) { c.doc.pictureVersion = (c.doc.pictureVersion || 0) + 1; c.host.redraw?.(); }
   c.print(t('pic.added', { n }));
+  const left = missingPictures(c.doc);
+  if (left.length) c.print(t('pic.open.still', { n: left.length, list: left.slice(0, 8).map((f) => f.split(/[\\/]/).pop()).join(', ') }));
 }, { noRepeat: true, help: () => t('pic.help.image') });
 
 def('IMAGECLIP', ['ICL'], async (c) => {
@@ -169,5 +187,73 @@ def('PASTEAREA', ['PAREA'], async (c) => {
   const wh = { w: fmt(width), h: fmt(width * clip.px[1] / clip.px[0]), units, file: r.name };
   c.print(t(clip.overlay ? 'area.pasted.overlay' : 'area.pasted', { ...wh, fade: areaPlacement(clip).fade }));
 }, { keepSelection: true, help: () => t('area.help'), takesPaste: (c, cadClip) => areaTakesPaste(readAreaClip(areaStore(c)), cadClip) });
+
+// ---- IMAGEADJUST (MW.87): brightness, contrast, fade, saturation, hue — each with its own reset ----
+
+/** Sets (or, with `patch[key] = NEUTRAL[key]`, resets) the adjustments of the pictures `refs`: one undo step. Returns how many changed. */
+export function adjustPictures(doc, refs, patch, label = 'IMAGEADJUST') {
+  const list = refs.filter((ref) => isPicture(doc, ref));
+  if (!list.length) return 0;
+  const users = new Map();   // block name → how many references use it
+  const count = (m) => { for (const e of m.values()) if (e.type === 'insert') users.set(e.block, (users.get(e.block) || 0) + 1); };
+  count(doc.model); for (const l of doc.layouts) count(l.entities);
+  for (const b of doc.blocks.values()) for (const e of b.entities) if (e.type === 'insert') users.set(e.block, (users.get(e.block) || 0) + 1);
+  doc.change(label, () => {
+    for (const ref of list) {
+      const blk = doc.blocks.get(ref.block), fr = pictureFrame(blk);
+      const name = (users.get(blk.name) || 0) > 1 ? freePictureName(doc) : blk.name;   // a block other references share gets its own copy first
+      const nf = { ...fr, pic: withAdjust(fr.pic, patch) };
+      doc.defineBlock({ ...blk, name, entities: blk.entities.map((e) => (e === fr ? nf : e)) });
+      if (name !== blk.name) { users.set(blk.name, users.get(blk.name) - 1); doc.update(ref.id, { ...ref, block: name }); }
+    }
+  });
+  doc.pictureVersion = (doc.pictureVersion || 0) + 1;
+  return list.length;
+}
+
+const ADJ_OPTS = { B: 'brightness', C: 'contrast', F: 'fade', S: 'saturation', H: 'hue' };
+def('IMAGEADJUST', ['IAD'], async (c) => {
+  const ids = await c.select(t('pic.adj.select'));
+  const refs = [...(ids || [])].map((id) => c.doc.get(id)).filter((e) => isPicture(c.doc, e) || e?.type === 'viewport');
+  if (!refs.length) { c.print(t('pic.adj.nothing')); return; }
+  const line = (key, rows) => {
+    if (!rows.length) return;
+    const val = (k) => (rows.every((a) => a[k] === rows[0][k]) ? String(rows[0][k]) : t('pic.adj.mixed'));
+    c.print(t(key, { n: rows.length, brightness: val('brightness'), contrast: val('contrast'), fade: val('fade'), saturation: val('saturation'), hue: val('hue') }));
+  };
+  const show = () => {
+    const now = refs.map((r) => c.doc.get(r.id)).filter(Boolean);
+    line('pic.adj.now', now.filter((e) => isPicture(c.doc, e)).map((e) => adjustOf(pictureFrame(c.doc.blocks.get(e.block)).pic)));
+    line('pic.adj.vp.now', now.filter((e) => e.type === 'viewport').map((e) => adjustOf(e.adj)));
+  };
+  // pictures and sheet viewports together are one undo step
+  const adjust = (list, patch) => c.doc.change('IMAGEADJUST', () => { adjustPictures(c.doc, list, patch); adjustViewports(c.doc, list, patch); });
+  const done = () => c.print(t(refs.some((r) => r.type === 'viewport') ? 'pic.adj.vp.done' : 'pic.adj.done'));
+  show();
+  for (;;) {
+    const k = await c.keyword(t('pic.adj.prompt'), { options: [opt('B', t('pic.adj.brightness')), opt('C', t('pic.adj.contrast')), opt('F', t('pic.adj.fade')), opt('S', t('pic.adj.saturation')), opt('H', t('pic.adj.hue')), opt('R', t('pic.adj.reset'))], none: true });
+    const o = k?.option ?? k;
+    if (!o) return;
+    const live = () => refs.map((r) => c.doc.get(r.id)).filter(Boolean);
+    if (o === 'R') {
+      const w = await c.keyword(t('pic.adj.reset.which'), { options: [opt('A', t('pic.adj.all')), opt('B', t('pic.adj.brightness')), opt('C', t('pic.adj.contrast')), opt('F', t('pic.adj.fade')), opt('S', t('pic.adj.saturation')), opt('H', t('pic.adj.hue'))], default: 'A' });
+      const wo = w?.option ?? w;
+      if (!wo) continue;
+      const patch = {};
+      for (const key of wo === 'A' ? KEYS : [ADJ_OPTS[wo]]) patch[key] = NEUTRAL[key];
+      adjust(live(), patch);
+      c.host.redraw?.();
+      done(); show();
+      continue;
+    }
+    const key = ADJ_OPTS[o], [lo, hi] = RANGES[key];
+    const v = await c.number(t('pic.adj.value', { what: t('pic.adj.' + key), lo, hi, neutral: NEUTRAL[key] }), { default: NEUTRAL[key] });
+    if (typeof v !== 'number') continue;
+    if (checkValue(key, v) === null) { c.print(t('pic.adj.refused', { what: t('pic.adj.' + key), v: String(v), lo, hi })); continue; }
+    adjust(live(), { [key]: v });
+    c.host.redraw?.();
+    done(); show();
+  }
+}, { keepSelection: true, help: () => t('pic.help.adjust') });
 
 export { picCorners };

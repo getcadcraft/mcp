@@ -374,6 +374,33 @@
   "name": "Steel",
   "density": 7.85
  },
+ "mate": {
+  "into": "hole",
+  "face": {
+   "kind": "fixed",
+   "o": [
+    0,
+    0,
+    0
+   ],
+   "n": [
+    0,
+    -1,
+    0
+   ]
+  },
+  "at": [
+   0,
+   0,
+   0
+  ],
+  "dmin": 4.999,
+  "dmax": 5.999,
+  "joint": "rigid",
+  "angle": 0,
+  "offset": 0,
+  "thread": 5
+ },
  "params": {
   "vars": [
    {
@@ -506,5 +533,6 @@
    }
   ],
   "active": "M5 × 20"
- }
+ },
+ "formatVersion": 3
 }

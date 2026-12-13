@@ -24,18 +24,20 @@
  *   gridSnap(axes) → { lines: [{ a, b }], points: [[x, y]] }   the lines and where they cross (plan mm)
  *   gridsInView(axes, dir) → [{ tag, x }]   the lines an elevation or section looking along `dir` sees end on (within 30° of
  *                              it), at x = along the view's right ([dir.y, −dir.x], res-views.js), for the sheets
+ *   moveGridAxes([{ tag, d }], { storey, copy }) (FX.611: lines moved or copied by a plan vector, one change)
  *   ops (IfcEditor.modelChange, one undo step each): placeGrid({ storey, axes: [{ tag?, a, b, fam? }] }) (added to the
  *   building's grid, made when it has none; a tag that is taken or missing gets the next free one of its family),
  *   changeGridAxis(tag, { tag, a, b, storey }), removeGridAxes(tags), changeGrid({ bubbles, dims })
  *   gridDims(axes, fmt) → [{ a, b, offPx, text, grid: true }]   0.9 D9.2 (Discord ask, 2026-11-03): the spacing between
  *                              neighbouring parallel lines of each family and the overall size, as two rows of dimensions
  *                              past the bubbles at the lines' start ends; shown when the grid's CadCraft_Grid Dims is true
- *   Errors: model.err.grid.tag (a label already used), model.err.grid.short (a line under 100 mm), model.err.grid.none.
+ *   Errors: model.err.grid.tag (a label already used), model.err.grid.short (a line under 10 mm), model.err.grid.none.
  */
 import { op } from './model-ops.js';
 import { afterGridMove, afterGridRemove } from './wall-tools.js';   // 0.9 WT.7: walls locked to grid lines
 import { scaleT } from './model-write.js';
 import { ids, val, inv4, mul4, apply4 } from './ifc-util.js';
+import { dot2 as dot } from './geom-vec.js';   // shared helpers (0.11 PERF.74)
 
 export const GRID_PSET = 'CadCraft_Grid';
 export const BUBBLES = ['both', 'start', 'end', 'none'];
@@ -183,8 +185,15 @@ function writeGrid(w, g, axes, bubbles, dims = g?.dims || false) {
   let twin = false, irregular = false;
   if (axes.length === 1) twin = true;
   else if (!U.length || !V.length) { irregular = true; if (!V.length) { V = [U[U.length - 1]]; U = U.slice(0, -1); } else { U = [V[V.length - 1]]; V = V.slice(0, -1); } }
-  line.UAxes = U.map((x) => w.H(axis(x)));
-  line.VAxes = twin ? [w.H(w.make('IFCGRIDAXIS', null, w.H(w.polyline2([local(axes[0].b), local(axes[0].a)])), w.T('IFCBOOLEAN', false)))] : V.map((x) => w.H(axis(x)));
+  if (twin) {
+    // 0.12 FX.667 (m-1711): the one line goes in its own family's list and the twin in the other. A lettered (horizontal) line alone used to leave
+    // UAxes empty and only the untagged twin in VAxes, so the line itself was never written: horizontal lines did not draw until a numbered one existed
+    const one = w.H(axis(axes[0])), tw = w.H(w.make('IFCGRIDAXIS', null, w.H(w.polyline2([local(axes[0].b), local(axes[0].a)])), w.T('IFCBOOLEAN', false)));
+    if (axes[0].fam === 'v') { line.UAxes = [tw]; line.VAxes = [one]; } else { line.UAxes = [one]; line.VAxes = [tw]; }
+  } else {
+    line.UAxes = U.map((x) => w.H(axis(x)));
+    line.VAxes = V.map((x) => w.H(axis(x)));
+  }
   line.WAxes = null;
   if (w.v4) line.PredefinedType = irregular || twin || !isRectangular(axes) ? 'IRREGULAR' : 'RECTANGULAR';
   w.write(line);
@@ -206,7 +215,7 @@ function isRectangular(axes) {
   const par = (p, q) => Math.abs(p[0] * q[1] - p[1] * q[0]) < 1e-6;
   return U.every((d) => par(d, U[0])) && V.every((d) => par(d, V[0])) && Math.abs(U[0][0] * V[0][0] + U[0][1] * V[0][1]) < 1e-6;
 }
-const short = (x) => Math.hypot(x.b[0] - x.a[0], x.b[1] - x.a[1]) < 100;
+const short = (x) => Math.hypot(x.b[0] - x.a[0], x.b[1] - x.a[1]) < 10;   // 0.10 BK.73: was 100 mm (practice); under 10 mm there is no line to label. Under 100 mm is advice (draw-advice.js)
 const refuse = (key) => { throw Object.assign(new Error(key), { key }); };
 
 /** Storey plan points → world mm. */
@@ -250,9 +259,28 @@ export function placeGrid({ storey, axes: add }) {
   });
 }
 
+/** MW.393: inside a writer, drop the lines with these tags and add these (plan points of `storey`, a numbered family); returns the tags made. */
+export function mergeGridAxesIn(w, storey, { remove = [], add = [] } = {}) {
+  const g = ownGrid(w);
+  const axes = (g ? g.axes : []).filter((x) => !remove.includes(x.tag)).map((x) => ({ tag: x.tag, a: x.a, b: x.b, fam: x.fam }));
+  const made = [];
+  for (const x of add) {
+    const a = planToWorld(w, storey, x.a), b = planToWorld(w, storey, x.b);
+    if (short({ a, b })) continue;
+    let tag = String(x.tag || '').trim();
+    if (!tag || axes.some((y) => y.tag === tag)) tag = freeTag(axes, 'u');
+    axes.push({ tag, a, b, fam: 'u' }); made.push(tag);
+  }
+  if (axes.length || g) writeGrid(w, g, axes, g?.bubbles || 'both');
+  return made;
+}
+
 export function changeGridAxis(tag, ch) {
   const c = { ...ch };
-  return op((w) => {
+  return op((w) => changeGridAxisIn(w, tag, c));
+}
+/** MW.271: the body of changeGridAxis inside a running writer (line-elements.js). */
+export function changeGridAxisIn(w, tag, c) {
     const g = ownGrid(w);
     const ax = g?.axes.find((x) => x.tag === tag);
     if (!ax) refuse('model.err.grid.none');
@@ -269,6 +297,32 @@ export function changeGridAxis(tag, ch) {
     if (short(me)) refuse('model.err.grid.short');
     const id = writeGrid(w, g, axes, g.bubbles);
     afterGridMove(w, tag, me.tag);   // 0.9 WT.7: the walls locked to this line follow it (the lock is stored, never guessed)
+    return { id, ids: [id] };
+}
+
+/**
+ * FX.611: several lines moved (or copied) by one plan vector in ONE change. moves [{ tag, d: [dx, dy] }] in the plan of `storey`.
+ * A copy leaves the line and adds a new one (the next free label of its family); a move takes the walls locked to the line with it
+ * (afterGridMove, as changeGridAxis).
+ */
+export function moveGridAxes(moves, { storey, copy = false } = {}) {
+  const list = moves.map((m) => ({ tag: m.tag, d: [m.d[0], m.d[1]] }));
+  return op((w) => {
+    const g = ownGrid(w);
+    if (!g) refuse('model.err.grid.none');
+    const st = storey ? w.byGuid(storey) : null;
+    const axes = g.axes.map((x) => ({ tag: x.tag, a: x.a, b: x.b, fam: x.fam }));
+    const moved = [];
+    for (const m of list) {
+      const ax = axes.find((x) => x.tag === m.tag);
+      if (!ax) refuse('model.err.grid.none');
+      const z = st ? planToWorld(w, st, [0, 0]) : [0, 0], q = st ? planToWorld(w, st, m.d) : m.d, dw = [q[0] - z[0], q[1] - z[1]];
+      const a = [ax.a[0] + dw[0], ax.a[1] + dw[1]], b = [ax.b[0] + dw[0], ax.b[1] + dw[1]];
+      if (copy) axes.push({ tag: freeTag(axes, ax.fam), a, b, fam: ax.fam });
+      else { ax.a = a; ax.b = b; moved.push(m.tag); }
+    }
+    const id = writeGrid(w, g, axes, g.bubbles);
+    for (const tg of moved) afterGridMove(w, tg, tg);
     return { id, ids: [id] };
   });
 }
@@ -301,6 +355,41 @@ export function changeGrid({ bubbles, dims }) {
 }
 
 /**
+ * 0.10.1 (support #1509): a grid line's spacing as a number to type. gridSpacing(axes, tag) → { from, gap, n } : the nearest
+ * parallel line (the one labelled before it when there is one each side), the distance between them and the unit direction
+ * from that line to this one; null when no other line runs parallel. gridSpacingMove(axes, tag, value) → { a, b } : the line
+ * moved square to itself so that distance is `value` (the other lines stay), null when it cannot be.
+ */
+export function gridSpacing(axes, tag) {
+  const me = axes.find((x) => x.tag === tag);
+  if (!me) return null;
+  const d0 = [me.b[0] - me.a[0], me.b[1] - me.a[1]], l0 = Math.hypot(d0[0], d0[1]);
+  if (l0 < 1) return null;
+  const d = [d0[0] / l0, d0[1] / l0], n = [-d[1], d[0]];
+  const s = (p) => p[0] * n[0] + p[1] * n[1], sm = s(me.a);
+  let lo = null, hi = null;
+  for (const x of axes) {
+    if (x === me) continue;
+    const e = [x.b[0] - x.a[0], x.b[1] - x.a[1]], l = Math.hypot(e[0], e[1]);
+    if (l < 1 || Math.abs((e[0] * d[1] - e[1] * d[0]) / l) >= 0.01) continue;
+    const sx = s(x.a);
+    if (sx < sm - 0.5 && (!lo || sx > lo.s)) lo = { tag: x.tag, s: sx };
+    if (sx > sm + 0.5 && (!hi || sx < hi.s)) hi = { tag: x.tag, s: sx };
+  }
+  if (!lo && !hi) return null;
+  const before = (q) => q && String(q.tag).localeCompare(String(tag), undefined, { numeric: true }) < 0;
+  const ref = lo && hi ? (before(lo) && !before(hi) ? lo : before(hi) && !before(lo) ? hi : (sm - lo.s <= hi.s - sm ? lo : hi)) : (lo || hi);
+  const sign = ref.s < sm ? 1 : -1;
+  return { from: ref.tag, gap: Math.abs(sm - ref.s), n: [n[0] * sign, n[1] * sign] };
+}
+export function gridSpacingMove(axes, tag, value) {
+  const me = axes.find((x) => x.tag === tag), g = gridSpacing(axes, tag);
+  if (!me || !g || !(value >= 1) || !Number.isFinite(value)) return null;
+  const k = value - g.gap;
+  return { a: [me.a[0] + g.n[0] * k, me.a[1] + g.n[1] * k], b: [me.b[0] + g.n[0] * k, me.b[1] + g.n[1] * k] };
+}
+
+/**
  * Dimensions of a grid (0.9 D9.2): per family, the lines parallel to its first line (within ~0.6°), sorted across; a row of
  * spacings between neighbours and, with three lines or more, a row with the overall size. Both rows sit OUTSIDE the lines'
  * start ends, past the bubbles (a set distance on screen: `offPx`, as drawn sheets do), so they never meet the walls' own
@@ -315,7 +404,6 @@ export function gridDims(axes, fmt) {
     const d0 = [mine[0].b[0] - mine[0].a[0], mine[0].b[1] - mine[0].a[1]], l0 = Math.hypot(d0[0], d0[1]);
     if (l0 < 1) continue;
     const d = [d0[0] / l0, d0[1] / l0], n = [-d[1], d[0]];
-    const dot = (p, v) => p[0] * v[0] + p[1] * v[1];
     const par = mine.filter((x) => { const e = [x.b[0] - x.a[0], x.b[1] - x.a[1]], l = Math.hypot(e[0], e[1]); return l >= 1 && Math.abs((e[0] * d[1] - e[1] * d[0]) / l) < 0.01; });
     if (par.length < 2) continue;
     // each line's place across (s); the row runs along the family's start ends (t0)

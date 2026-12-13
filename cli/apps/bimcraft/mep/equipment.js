@@ -28,18 +28,22 @@
  *
  *   EQUIPMENT · equipmentDefaults(kind) · equipmentItem(kind, values) · portsAt(eq) (plan positions) · readEquipment(w)
  *   placeEquipment(spec) → op · changeEquipment(guid, changes) → op · removeEquipment(guids) → op
+ *     changes.kind (0.12 SU.1813): Replace with another kind, e.g. { kind: 'oem', values: { family } } — a manufacturer's family in the
+ *     generic's place; its ports are made again and runs fixed to the old ones follow (regenMep), the class follows the kind
  *   writePorts(w, elementId, ports, opts) (also the add-on API's mep.addPorts)
  * Item coordinates: origin at the centre of the bottom of the body (a diffuser or grille: the centre of its face), X along its
  * length, Z up; a placement turns it about Z by `rot` degrees and puts that origin at x, y, z above the level.
  */
 import { op } from '../model-ops.js';
-import { ids, val, deleteLine } from '../ifc-util.js';
+import { ids, val, deleteLine, replaceLine, retypeLine } from '../ifc-util.js';
 import { round } from '../model-write.js';
 import { STEEL } from './tables.js';
 import { PSETS } from '../ifc-place.js';
 import { systemForKey, assignToSystem, regenMep, PIPE_SYSTEMS, DUCT_SYSTEMS } from '../mep-model.js';
+import { syncMepData } from './pipe-specs-model.js';   // 0.9.1 #1499: a manufacturer's family placed as equipment is read from the model
 
 export const EQ_PSET = 'CadCraft_MepEquipment';
+import { cleanPortMats } from './port-material.js';   // FX.1078: an optional pipe material per port
 export const PORT_PSET = 'CadCraft_Port';
 const IN = 25.4;
 const D2R = Math.PI / 180;
@@ -124,8 +128,8 @@ export const EQUIPMENT = {
     fields: [['diameter', 'len', 560], ['height', 'len', 1500], ['size', 'nps', '3/4'], ['fuel', 'choice:gas,electric', 'gas']],
     build(v) {
       const D = v.diameter, H = v.height, od = npsOd(v.size), gas = v.fuel === 'gas', fl = 100;
-      const solids = [cyl([0, 0, 0], [0, 0, H], D / 2), cyl([-D / 4, 0, H], [-D / 4, 0, H + 75], od / 2), cyl([D / 4, 0, H], [D / 4, 0, H + 75], od / 2)];
-      const ports = [pipe('cold-in', 'cw', 'in', v.size, [-D / 4, 0, H + 75], [0, 0, 1]), pipe('hot-out', 'hw', 'out', v.size, [D / 4, 0, H + 75], [0, 0, 1])];
+      const solids = [cyl([0, 0, 0], [0, 0, H], D / 2), cyl([-D / 4, 0, H], [-D / 4, 0, H + 75], od / 2), cyl([D / 4, 0, H], [D / 4, 0, H + 75], od / 2), cyl([0, D / 2, 400], [0, D / 2 + 75, 400], npsOd('1/2') / 2)];   // + the recirculation return (0.11 MEP.3)
+      const ports = [pipe('cold-in', 'cw', 'in', v.size, [-D / 4, 0, H + 75], [0, 0, 1]), pipe('hot-out', 'hw', 'out', v.size, [D / 4, 0, H + 75], [0, 0, 1]), pipe('hot-return', 'hwr', 'in', '1/2', [0, D / 2 + 75, 400], [0, 1, 0])];
       if (gas) {
         const g = npsOd('1/2');
         solids.push(cyl([0, 0, H], [0, 0, H + 150], fl / 2), cyl([0, -D / 2, 250], [0, -D / 2 - 75, 250], g / 2));
@@ -193,6 +197,9 @@ export const EQUIPMENT = {
   },
 };
 export const EQUIPMENT_KINDS = Object.keys(EQUIPMENT);
+/** 0.9.1: field types a pack adds (type → check(value) → bool), and a kind's own classes by its values (`clsOf(v)`: a family's). */
+export const FIELD_CHECKS = {};
+const clsFor = (kind, v) => EQUIPMENT[kind].clsOf?.(v) || EQUIPMENT[kind].cls;
 const pipe = (name, system, direction, nps, at, axis) => ({ name, kind: 'pipe', system, direction, shape: 'round', size: npsOd(nps), nominal: nps, at, axis });
 const duct = (name, system, direction, shape, w, h, at, axis) => ({ name, kind: 'duct', system, direction, shape, size: w, ...(shape === 'round' ? {} : { h }), at, axis });
 
@@ -212,6 +219,7 @@ export function equipmentValues(kind, values = {}) {
     else if (type === 'nps') { v = String(v); if (!NPS.includes(v)) refuse('mep.eq.err.value', { what: k }); }
     else if (type.startsWith('sys:')) { v = String(v); if (!(type === 'sys:pipe' ? PIPE_SYSTEMS : DUCT_SYSTEMS)[v]) refuse('mep.eq.err.value', { what: k }); }
     else if (type.startsWith('choice:')) { v = String(v); if (!type.slice(7).split(',').includes(v)) refuse('mep.eq.err.value', { what: k }); }
+    else if (FIELD_CHECKS[type]) { v = String(v); if (!FIELD_CHECKS[type](v)) refuse('mep.eq.err.value', { what: k }); }   // 0.9.1: a pack's own field type (mep/equip-more.js 'fam')
     out[k] = v;
   }
   return out;
@@ -264,9 +272,9 @@ export function equipmentItem(kind, values, { name = '' } = {}) {
   return {
     format: 'cadcraft-library-item', format_version: 1, name: name || kind, kind: 'equipment', category: def.category,
     description: 'Generic ' + kind + ' (CadCraft, sized by typed values; not a maker\'s product).',   // i18n-ignore: written into the file as the item's description
-    ifc: { class: IFC4_NAME[def.cls[0]], predefined: def.cls[2] },
+    ifc: { class: IFC4_NAME[clsFor(kind, v)[0]], predefined: clsFor(kind, v)[2] },
     plan: { layers: [{ name: '0' }], entities: b.plan.map((e) => ({ ...e })) },
-    body: meshOf(b.solids),
+    body: b.mesh ? { type: 'mesh', positions: b.mesh.positions, indices: b.mesh.indices } : meshOf(b.solids),   // 0.9.1: a family brings its own mesh
     clearances: [],
     params: { width: round(b.w, 3), depth: round(b.d, 3), height: round(b.h, 3) },
     source_attrs: { 'CC-MEP-KIND': kind, 'CC-MEP-VALUES': JSON.stringify(v) },
@@ -277,21 +285,22 @@ export function equipmentItem(kind, values, { name = '' } = {}) {
     }),
   };
 }
-const IFC4_NAME = { IFCUNITARYEQUIPMENT: 'IfcUnitaryEquipment', IFCFAN: 'IfcFan', IFCPUMP: 'IfcPump', IFCBOILER: 'IfcBoiler', IFCAIRTERMINALBOX: 'IfcAirTerminalBox', IFCAIRTERMINAL: 'IfcAirTerminal', IFCTANK: 'IfcTank', IFCPIPEFITTING: 'IfcPipeFitting' };   // + 0.8 SU.888 (sx-mep): refnet joints
+const IFC4_NAME = { IFCUNITARYEQUIPMENT: 'IfcUnitaryEquipment', IFCFAN: 'IfcFan', IFCPUMP: 'IfcPump', IFCBOILER: 'IfcBoiler', IFCCHILLER: 'IfcChiller', IFCAIRTERMINALBOX: 'IfcAirTerminalBox', IFCAIRTERMINAL: 'IfcAirTerminal', IFCTANK: 'IfcTank', IFCPIPEFITTING: 'IfcPipeFitting', IFCSPACEHEATER: 'IfcSpaceHeater', IFCVALVE: 'IfcValve' };   // + 0.8 SU.888 (sx-mep): refnet joints
 
 /** Where each port of a placed piece sits, in its storey's plan mm, and the way it faces. */
 export function portsAt(eq) {
   const { built } = buildEquipment(eq.kind, eq.values);
   const a = (eq.rot || 0) * D2R, c = Math.cos(a), s = Math.sin(a);
   const R = (q) => [q[0] * c - q[1] * s, q[0] * s + q[1] * c, q[2]];
-  return built.ports.map((p) => { const q = R(p.at); return { ...p, at: [eq.x + q[0], eq.y + q[1], (eq.z || 0) + q[2]], axis: R(p.axis), local: p }; });
+  return built.ports.map((p) => { const q = R(p.at); return { ...p, ...(eq.portMats?.[p.name] ? { mat: eq.portMats[p.name] } : {}), at: [eq.x + q[0], eq.y + q[1], (eq.z || 0) + q[2]], axis: R(p.axis), local: p }; });
 }
 
 // ---- reading ----
 const readJson = (s, d) => { try { const v = JSON.parse(String(s || '')); return v ?? d; } catch (e) { return d; } };
-const EQ_CLASSES = ['IFCUNITARYEQUIPMENT', 'IFCFAN', 'IFCPUMP', 'IFCBOILER', 'IFCAIRTERMINALBOX', 'IFCAIRTERMINAL', 'IFCTANK', 'IFCENERGYCONVERSIONDEVICE', 'IFCFLOWMOVINGDEVICE', 'IFCFLOWCONTROLLER', 'IFCFLOWTERMINAL', 'IFCFLOWSTORAGEDEVICE', 'IFCPIPEFITTING', 'IFCFLOWFITTING'];   // + 0.8 SU.888 (sx-mep): refnet joints (mep/hvac.js); run fittings carry no CadCraft_MepEquipment and are skipped
+const EQ_CLASSES = ['IFCUNITARYEQUIPMENT', 'IFCFAN', 'IFCPUMP', 'IFCBOILER', 'IFCCHILLER', 'IFCAIRTERMINALBOX', 'IFCAIRTERMINAL', 'IFCTANK', 'IFCENERGYCONVERSIONDEVICE', 'IFCFLOWMOVINGDEVICE', 'IFCFLOWCONTROLLER', 'IFCFLOWTERMINAL', 'IFCFLOWSTORAGEDEVICE', 'IFCPIPEFITTING', 'IFCFLOWFITTING', 'IFCSPACEHEATER', 'IFCVALVE', 'IFCFLOWMETER'];   // + 0.9.1: radiators / convectors (mep/equip-more.js), a manufacturer's valve placed as equipment   // + 0.8 SU.888 (sx-mep): refnet joints (mep/hvac.js); run fittings carry no CadCraft_MepEquipment and are skipped
 export function readEquipment(w) {
   const so = w.storeyOf(), out = [], seen = new Set();
+  syncMepData(w);
   for (const cls of EQ_CLASSES) {
     let list = [];
     try { list = ids(w.api, w.mid, cls); } catch (e) { continue; }
@@ -303,10 +312,21 @@ export function readEquipment(w) {
       let values;
       try { values = equipmentValues(ps.Kind, readJson(ps.Values, {})); } catch (e) { continue; }   // a hand-edited file: skipped, not guessed
       const mm = (x) => (Number(x) || 0);
-      out.push({ id, guid: val(w.api.GetLine(w.mid, id, false).GlobalId), storey: so.get(id) ?? null, kind: ps.Kind, values, x: mm(ps.X), y: mm(ps.Y), z: mm(ps.Z), rot: mm(ps.Rotation), tag: String(ps.Tag || '') });
+      out.push({ id, guid: val(w.api.GetLine(w.mid, id, false).GlobalId), storey: so.get(id) ?? null, kind: ps.Kind, values, x: mm(ps.X), y: mm(ps.Y), z: mm(ps.Z), rot: mm(ps.Rotation), tag: String(ps.Tag || ''), portMats: cleanPortMats(readJson(ps.PortMaterials, {})) });
     }
   }
   return out;
+}
+
+/** sg-2460/2461: the equipment schedule: placed pieces grouped by kind and values → [{ kind, values, w, d, h (mm), ports, n, ids }], kind order of the table. */
+export function equipmentSchedule(w) {
+  const rows = new Map();
+  for (const e of readEquipment(w)) {
+    const key = e.kind + '|' + JSON.stringify(e.values);
+    if (!rows.has(key)) { let b = null; try { b = buildEquipment(e.kind, e.values).built; } catch (x) { b = null; } rows.set(key, { kind: e.kind, values: e.values, w: b?.w || 0, d: b?.d || 0, h: b?.h || 0, ports: b?.ports.length || 0, n: 0, ids: [] }); }
+    const r = rows.get(key); r.n++; r.ids.push(e.id);
+  }
+  return [...rows.values()].sort((a, b) => a.kind.localeCompare(b.kind) || JSON.stringify(a.values).localeCompare(JSON.stringify(b.values)));
 }
 
 // ---- writing ----
@@ -336,7 +356,7 @@ export function writePorts(w, elementId, ports, { label = 'Port' } = {}) {
     if (!w.v4) w.make('IFCRELCONNECTSPORTTOELEMENT', w.guid(), w.ownerHistory(), null, null, w.H(pid), w.H(elementId));
     const Lm = (k, v) => [k, 'IFCLENGTHMEASURE', round(w.u(v || 0))];
     w.upsertPset(pid, PORT_PSET, [['PortName', 'IFCLABEL', String(p.name)], ['Kind', 'IFCLABEL', kind || ''], ['System', 'IFCLABEL', String(p.system || '')], ['Shape', 'IFCLABEL', p.shape || 'round'],
-      Lm('Width', p.size), Lm('Height', p.shape === 'round' ? p.size : p.h), ['NominalSize', 'IFCLABEL', p.nominal ? String(p.nominal) : ''], ['Direction', 'IFCLABEL', p.direction || '']]);
+      Lm('Width', p.size), Lm('Height', p.shape === 'round' ? p.size : p.h), ['NominalSize', 'IFCLABEL', p.nominal ? String(p.nominal) : ''], ['Direction', 'IFCLABEL', p.direction || ''], ...(p.mat ? [['Material', 'IFCLABEL', String(p.mat)]] : [])]);
     made.push({ id: pid, name: String(p.name) });
   }
   if (w.v4 && made.length) w.make('IFCRELNESTS', w.guid(), w.ownerHistory(), null, null, w.H(elementId), made.map((m) => w.H(m.id)));
@@ -352,8 +372,8 @@ export function portsOfElement(w, id) {
 
 /** The type for a kind + values (shared by every placement of the same values; found by CadCraft_MepEquipment.Key). */
 function typeFor(w, kind, values, name) {
-  const def = EQUIPMENT[kind], key = kind + ':' + JSON.stringify(values);
-  const tcls = w.v4 ? def.cls[1] : def.cls[4], pre = w.v4 ? def.cls[2] : def.cls[5];
+  const cls = clsFor(kind, values), key = kind + ':' + JSON.stringify(values);
+  const tcls = w.v4 ? cls[1] : cls[4], pre = w.v4 ? cls[2] : cls[5];
   try { for (const x of ids(w.api, w.mid, tcls)) if (w.readPset(x, EQ_PSET)?.Key === key) return x; } catch (e) { /* none yet */ }
   const id = w.make(tcls, w.guid(), w.ownerHistory(), w.L(name), w.X('Generic equipment, sized by typed values (CadCraft).'), null, null, null, null, null, pre);   // i18n-ignore: file content
   w.upsertPset(id, EQ_PSET, [['Key', 'IFCTEXT', key], ['Kind', 'IFCLABEL', kind]]);
@@ -364,7 +384,7 @@ function dropUnusedTypes(w) {
   const used = new Set();
   for (const rid of ids(w.api, w.mid, 'IFCRELDEFINESBYTYPE')) { const r = w.api.GetLine(w.mid, rid, false); if ((r.RelatedObjects || []).length) used.add(r.RelatingType?.value); }
   const gone = [];
-  for (const def of Object.values(EQUIPMENT)) for (const tcls of new Set([def.cls[1], def.cls[4]])) {
+  for (const def of Object.values(EQUIPMENT)) for (const tcls of new Set([def.cls[1], def.cls[4], ...(def.typeClasses || [])])) {
     try { for (const x of ids(w.api, w.mid, tcls)) if (!used.has(x) && w.readPset(x, EQ_PSET) && !gone.includes(x)) gone.push(x); } catch (e) { /* none */ }
   }
   if (gone.length) w.dropProduct(gone);
@@ -382,9 +402,11 @@ function writeBody(w, id, eq, item) {
 }
 function writeSets(w, id, eq, item) {
   w.upsertPset(id, EQ_PSET, [['Kind', 'IFCLABEL', eq.kind], ['Values', 'IFCTEXT', JSON.stringify(eq.values)], ['X', 'IFCLENGTHMEASURE', round(eq.x, 3)], ['Y', 'IFCLENGTHMEASURE', round(eq.y, 3)],
-    ['Z', 'IFCLENGTHMEASURE', round(eq.z || 0, 3)], ['Rotation', 'IFCPLANEANGLEMEASURE', round(eq.rot || 0, 6)], ['Tag', 'IFCLABEL', eq.tag || ''], ['Generic', 'IFCBOOLEAN', true]]);
+    ['Z', 'IFCLENGTHMEASURE', round(eq.z || 0, 3)], ['Rotation', 'IFCPLANEANGLEMEASURE', round(eq.rot || 0, 6)], ['Tag', 'IFCLABEL', eq.tag || ''], ['Generic', 'IFCBOOLEAN', eq.kind !== 'oem'], ...(Object.keys(eq.portMats || {}).length || eq.portMatsTouched ? [['PortMaterials', 'IFCTEXT', JSON.stringify(eq.portMats)]] : [])]);   // 0.9.1: a manufacturer's family is not a generic body
   w.upsertPset(id, PSETS.library, w.libraryProps(item, { library: 'cadcraft-generic' }));
   w.upsertPset(id, PSETS.equipment, w.equipmentProps(item));
+  // FX.614: a kind may add its own sets (mep/plant.js: the capacity, electrical input and clearances a schedule or the asset register reads)
+  for (const [name, rows] of EQUIPMENT[eq.kind].psets?.(eq.values, w) || []) w.upsertPset(id, name, rows);
 }
 /** Systems: the element joins the system of each of its ports (made when missing, as runs do). */
 function assignSystems(w, id, item) {
@@ -398,9 +420,9 @@ export function placeEquipment(spec) {
     const storey = w.byGuid(s.storey);
     if (!storey) refuse('model.err.nolevel');
     const v = equipmentValues(s.kind, s.values);
-    const eq = { kind: s.kind, values: v, x: Number(s.x) || 0, y: Number(s.y) || 0, z: Number(s.z) || 0, rot: Number(s.rot) || 0, tag: String(s.tag || '') };
+    const eq = { kind: s.kind, values: v, x: Number(s.x) || 0, y: Number(s.y) || 0, z: Number(s.z) || 0, rot: Number(s.rot) || 0, tag: String(s.tag || ''), portMats: cleanPortMats(s.portMats) };
     const item = equipmentItem(s.kind, v, { name: s.name });
-    const def = EQUIPMENT[s.kind];
+    const def = { ...EQUIPMENT[s.kind], cls: clsFor(s.kind, v) };
     const g = w.gid(s.guid); s.guid = g;
     const lp = w.placeAt(w.api.GetLine(w.mid, storey, false).ObjectPlacement.value, eq.x, eq.y, eq.z, eq.rot);
     const objType = def.objectType ? w.L(def.objectType) : null;
@@ -411,7 +433,7 @@ export function placeEquipment(spec) {
     w.relateType(id, typeFor(w, s.kind, v, item.name));
     writeBody(w, id, eq, item);
     writeSets(w, id, eq, item);
-    writePorts(w, id, item.ports.map((p) => ({ ...p, nominal: buildEquipment(s.kind, v).built.ports.find((q) => q.name === p.name)?.nominal })));
+    writePorts(w, id, item.ports.map((p) => ({ ...p, mat: eq.portMats[p.name], nominal: buildEquipment(s.kind, v).built.ports.find((q) => q.name === p.name)?.nominal })));
     assignSystems(w, id, item);
     regenMep(w, storey);   // runs that end on its ports
     return { id, ids: [id], made: new Map([[g, id]]) };
@@ -424,9 +446,27 @@ export function changeEquipment(guid, ch) {
   return op((w) => {
     const cur = readEquipment(w).find((e) => e.guid === guid);
     if (!cur) refuse('mep.err.none');
-    const eq = { ...cur, ...c, values: c.values ? equipmentValues(cur.kind, { ...cur.values, ...c.values }) : cur.values };
+    // 0.12 SU.1813: Replace: another kind (a generic pump → a manufacturer's family, kind 'oem'); place, turn, level and tag stay
+    const kind = c.kind && c.kind !== cur.kind ? c.kind : cur.kind;
+    if (kind !== cur.kind && !EQUIPMENT[kind]) refuse('mep.eq.err.kind');
+    const eq = { ...cur, ...c, portMats: c.portMats !== undefined ? cleanPortMats(c.portMats) : cur.portMats || {}, portMatsTouched: c.portMats !== undefined, kind, values: kind !== cur.kind ? equipmentValues(kind, c.values || {}) : c.values ? equipmentValues(cur.kind, { ...cur.values, ...c.values }) : cur.values };
+    if (kind !== cur.kind) c.values = eq.values;
     const item = equipmentItem(eq.kind, eq.values, { name: c.name || val(w.api.GetLine(w.mid, cur.id, false).Name) || eq.kind });
-    const line = w.touch(cur.id);
+    let line = w.touch(cur.id);
+    if (kind !== cur.kind) {
+      // the occurrence class follows the kind (a family that stands for a pump is an IfcPump): written again under the same id, as ifc-place.js swap does
+      const want = clsFor(kind, eq.values), have = (line.constructor?.name || '').toUpperCase(), to = w.v4 ? want[0] : want[3];
+      if (to && have && have !== to) {
+        const g = line.GlobalId?.value ?? line.GlobalId;
+        const tag = retypeLine(w.api, w.mid, { Tag: line.Tag ?? null }).Tag;
+        const args = [g, line.OwnerHistory, line.Name, line.Description, line.ObjectType, line.ObjectPlacement, line.Representation, tag, ...(w.v4 ? [want[2]] : [])];
+        const e = w.api.CreateIfcEntity(w.mid, w.api.GetTypeCodeFromName(to), ...args);
+        e.expressID = cur.id;
+        replaceLine(w.api, w.mid, e);
+        (w.journal.retyped ??= []).push(cur.id);
+        line = w.touch(cur.id);
+      }
+    }
     if (c.tag !== undefined) { line.Tag = eq.tag ? w.L(eq.tag) : null; }
     if (c.name) line.Name = w.L(c.name);
     w.write(line);
@@ -447,7 +487,7 @@ export function changeEquipment(guid, ch) {
     // ports: made again (their relations to runs come back in regenMep's connecting pass)
     const old = portsOfElement(w, cur.id);
     if (old.length) w.dropProduct(old);
-    writePorts(w, cur.id, item.ports.map((p) => ({ ...p, nominal: buildEquipment(eq.kind, eq.values).built.ports.find((q) => q.name === p.name)?.nominal })));
+    writePorts(w, cur.id, item.ports.map((p) => ({ ...p, mat: eq.portMats?.[p.name], nominal: buildEquipment(eq.kind, eq.values).built.ports.find((q) => q.name === p.name)?.nominal })));
     if (c.values) dropUnusedTypes(w);
     regenMep(w, cur.storey);
     return { id: cur.id, ids: [cur.id] };

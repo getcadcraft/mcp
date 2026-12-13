@@ -32,6 +32,7 @@ import { flatten, spans } from './geom.js';
 import { measureMark, backouts } from './model.js';
 import { earcut } from './m3d/earcut.js';
 import { t } from './i18n.js';
+import { ringArea } from './geom2d.js';   // shared helpers (0.11 PERF.74; tools/perf/util-copies.mjs)
 
 export const THIN_FT = 2 / 12;               // a plate for an area with no depth: 2"
 export const STEP = Math.PI / 72;            // arcs drawn with 2.5° chords
@@ -55,11 +56,6 @@ export function sheetFrame(ftPerUnit, { transform = null, width = 0, height = 0 
 }
 
 /** Signed area of a 2D ring [[x, y], …] (positive = counter-clockwise). */
-function ringArea(r) {
-  let a = 0;
-  for (let i = 0, n = r.length; i < n; i++) { const p = r[i], q = r[(i + 1) % n]; a += p[0] * q[1] - q[0] * p[1]; }
-  return a / 2;
-}
 /** Drop repeated points (a closing point equal to the first, zero-length chords). */
 function clean(r, closed) {
   const out = [];
@@ -215,7 +211,7 @@ export function buildScene(state, sheet, opts = {}) {
           add(thick ? solidWall(part, thick, z0, z0 + h) : wallMesh(part, h, sp.pts.map(F.at), z0));
           anchor ??= [(part[0][0] + part[1][0]) / 2, (part[0][1] + part[1][1]) / 2, z0 + h / 2];
         }
-        const wallSqft = r.lengthFt * h;
+        const wallSqft = r.lengthFt * h + (head ? r.headSqft || 0 : 0);   // plus the wall kept above each opening head, as the quantities count it
         totals.wallSqft += wallSqft; t.wallSqft += wallSqft; totals.walls++;
         o = { ...base, kind: 'wall', tris, lines, anchor, measure: { lengthFt: r.lengthFt, heightFt: h, wallSqft, thickFt: thick, baseFt: z0, headFt: head } };
       } else {

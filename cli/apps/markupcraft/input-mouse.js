@@ -7,6 +7,7 @@
  *                     orbit3d null = each 3D view keeps its own buttons (the CadCraft style)
  *   wheelFactor()     multiply a wheel delta's zoom exponent by this (direction × speed)
  *   panButton(b)      does this pointer button (0 left, 1 middle, 2 right) pan the 2D views?
+ *   dragSelect() / setDragSelect(on)   with Select, a left drag on empty plan picks by window (true) or pans (false, default)
  *   action3d(b)       'orbit' | 'pan' | 'zoom' | 'none' for this button in the 3D views, or null = the view's own
  */
 
@@ -20,4 +21,14 @@ export function setMouse(m) { cur = m; for (const f of subs) f(cur); }
 export function onMouse(fn) { subs.add(fn); fn(cur); return () => subs.delete(fn); }
 export function wheelFactor() { return cur.wheel * cur.zoomSpeed; }
 export function panButton(b) { return cur.pan2d.includes(NAME[b]); }
+/** m-1711 (owner 2026-11-29): with Select, a left drag that starts on empty plan pans (default) or draws a window / crossing pick.
+ *  BimCraft's own setting (Settings › BimCraft, bcPlanDrag), not the shared input profile. */
+let dragSel = false;
+export function setDragSelect(on) { dragSel = !!on; }
+export function dragSelect() { return dragSel; }
+/** m-2739 (Ivo, 2026-12-12): Settings › BimCraft › Mouse wheel in 2D. false = automatic (a trackpad's two-finger swipe pans, a mouse wheel zooms:
+ *  wheel-pad.js cannot tell a smooth-scrolling mouse from a trackpad, so that wheel pans); true = the wheel and the swipe always zoom at the pointer. */
+let wheelZoom = false;
+export function setWheelAlwaysZoom(on) { wheelZoom = !!on; }
+export function wheelAlwaysZoom() { return wheelZoom; }
 export function action3d(b) { return cur.orbit3d ? (cur.orbit3d[NAME[b]] || 'none') : null; }

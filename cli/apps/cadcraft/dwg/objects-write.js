@@ -66,9 +66,16 @@ export class ObjWriter extends BitWriter {
   constructor(version, inline = false) {
     super(version, 256);
     this.hnd = new BitWriter(version, 64);
-    this.str = new BitWriter(version, 64);
+    this._str = null;   // the string stream, made when the first TU string needs it (R2007+ only; PERF.5)
     this.hasStr = false;
     this.inline = inline;
+  }
+  get str() { return this._str || (this._str = new BitWriter(this.version, 64)); }
+  set str(v) { this._str = v; }
+  /** Back to an empty object (the buffers keep their size; the bits written are cleared, the writer being zero past its cursor). */
+  reset() {
+    for (const b of [this, this.hnd, this._str]) if (b) { b.buf.fill(0, 0, Math.min(b.buf.length, (b.bit >> 3) + 2)); b.bit = 0; }
+    this.hasStr = false; this.sizeAt = undefined;
   }
   TV(s) { if (this.r2007) { this.str.TU(s); this.hasStr = true; } else this.T8(s); }
   /** A handle in the handle stream (in the data stream when `inline`). */
@@ -103,19 +110,23 @@ function begin(w, type, rec) {
   writeEED(w, rec.eed);
 }
 /** Finish: patch the bit size, add the handle stream, frame with MS (+ R2010 handle-stream size) and CRC. */
-function finish(w) {
+let scratch = new Uint8Array(1 << 16);   // the framed bytes of the object being written, when the caller copies them at once (encodeObject(…, true))
+function finish(w, shared = false) {
   const endbit = w.endData();
   if (!w.r2010) w.patchRL(w.sizeAt, endbit);
   w.append(w.hnd);
-  const data = w.bytes();
-  const out = new ByteWriter(data.length + 8);
-  out.MS(data.length);
-  if (w.r2010) out.raw(umcBytes(data.length * 8 - endbit));
-  out.raw(data);
-  const all = out.bytes();
-  const crc = crc16(0xC0C1, all);
-  const res = new Uint8Array(all.length + 2);
-  res.set(all); res[all.length] = crc & 0xFF; res[all.length + 1] = crc >> 8;
+  const data = w.buf.subarray(0, (w.bit + 7) >> 3);   // no copy: the result below is the copy
+  const dl = data.length;
+  const hd = [];   // MS(len) and, from R2010, the handle-stream size
+  { let v = dl; for (;;) { const t = v & 0x7FFF; v = Math.floor(v / 32768); if (v === 0) { hd.push(t & 0xFF, t >> 8); break; } hd.push((t | 0x8000) & 0xFF, (t | 0x8000) >> 8); } }
+  if (w.r2010) for (const b of umcBytes(dl * 8 - endbit)) hd.push(b);
+  const total = hd.length + dl + 2;
+  let res;
+  if (shared) { if (scratch.length < total) scratch = new Uint8Array(Math.max(total, scratch.length * 2)); res = scratch.subarray(0, total); }   // a view: no buffer per object (PERF.5)
+  else res = new Uint8Array(total);
+  res.set(hd); res.set(data, hd.length);
+  const crc = crc16(0xC0C1, res, 0, hd.length + dl);
+  res[total - 2] = crc & 0xFF; res[total - 1] = crc >> 8;
   return res;
 }
 
@@ -255,7 +266,7 @@ ENC.BLOCK_HEADER = (w, r) => {
   const pv = r.preview instanceof Uint8Array ? r.preview : null;
   w.BL(pv ? pv.length : 0);
   if (pv) for (const b of pv) w.RC(b);
-  if (w.r2007) { w.BS(r.insertUnits ?? 0); w.B(r.explodable === false ? 0 : 1); w.RC(r.scalable === false ? 0 : 1); }
+  if (w.r2007) { w.BS(r.insertUnits ?? 0); w.B(r.explodable === false ? 0 : 1); w.RC(r.scalable ? 1 : 0); }   // block scaling: 0 = any, 1 = uniform only
   w.H(HARD_PTR, 0);                             // xref block (NULL)
   w.H(HARD_OWN, r.block);
   if (!w.r2004) {
@@ -287,7 +298,7 @@ ENC.LAYER = (w, r) => {
 ENC.STYLE = (w, r) => {
   objectCommon(w, r);
   tableEntry(w, r.name);
-  w.B(r.vertical ? 1 : 0); w.B(r.shapeFile ? 1 : 0);
+  w.B(r.shapeFile ? 1 : 0); w.B(r.vertical ? 1 : 0);   // in this order: flag bit 1 (a shape file), then bit 4 (vertical text), as AutoCAD 2027 writes them
   w.BD(num(r.height)); w.BD(num(r.widthFactor, 1)); w.BD(num(r.oblique));
   w.RC(r.generation | 0); w.BD(num(r.lastHeight, 0.2));
   w.TV(r.font ?? 'txt'); w.TV(r.bigFont ?? '');
@@ -300,17 +311,34 @@ ENC.LTYPE = (w, r) => {
   tableEntry(w, r.name);
   w.TV(r.description || '');
   const els = r.elements || [];
-  w.BD(num(r.patternLength, els.reduce((s, e) => s + Math.abs(num(e.length)), 0)));
+  w.BD(num(r.patternLength, els.reduceRight((s, e) => s + Math.abs(num(e.length)), 0)));
   w.RC(65);
   w.RC(els.length);
-  let textArea = false;
+  // the strings area holds the texts of the dashes that carry one, each closed by a NUL, the first at 0; a text dash's
+  // "shape number" is where its string starts: a byte offset into 256 code-page bytes up to R2004, a character offset
+  // into 256 UTF-16 characters (512 bytes, written only when a dash has a text) from R2007 (as AutoCAD 2027 writes them)
+  const area = new Uint8Array(w.r2007 ? 512 : 256);
+  let textArea = false, at = 0;
   for (const e of els) {
-    w.BD(num(e.length)); w.BS(e.shape | 0); w.RD(num(e.offset?.x ?? e.offsetX)); w.RD(num(e.offset?.y ?? e.offsetY));
-    w.BD(num(e.scale, 1)); w.BD(num(e.rotation)); w.BS(e.flags | 0);
-    if ((e.flags | 0) & 2) textArea = true;
+    const fl = e.flags | 0;
+    let code = e.shape | 0;
+    if (fl & 2) {
+      textArea = true;
+      code = Math.min(at, 255);
+      if (w.r2007) {
+        const str = cleanText(e.text ?? '').slice(0, Math.max(0, 255 - at));
+        for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); area[(at + i) * 2] = c & 255; area[(at + i) * 2 + 1] = c >> 8; }
+        at = Math.min(256, at + str.length + 1);
+      } else {
+        const b = encode1252(e.text ?? '').slice(0, Math.max(0, 255 - at));
+        for (let i = 0; i < b.length; i++) area[at + i] = b[i];
+        at = Math.min(256, at + b.length + 1);
+      }
+    }
+    w.BD(num(e.length)); w.BS(code); w.RD(num(e.offset?.x ?? e.offsetX)); w.RD(num(e.offset?.y ?? e.offsetY));
+    w.BD(num(e.scale, 1)); w.BD(num(e.rotation)); w.BS(fl);
   }
-  if (!w.r2007) for (let i = 0; i < 256; i++) w.RC(0);
-  else if (textArea) for (let i = 0; i < 512; i++) w.RC(0);
+  if (!w.r2007 || textArea) for (let i = 0; i < area.length; i++) w.RC(area[i]);
   w.H(HARD_PTR, 0);
   for (const e of els) w.H(HARD_PTR, e.styleH || 0);
 };
@@ -503,11 +531,11 @@ ENC.LAYOUT = (w, r) => {
   for (const m of [p.left, p.bottom, p.right, p.top]) w.BD(num(m, 6.35));
   w.BD(num(p.w, 215.9)); w.BD(num(p.h, 279.4));
   w.TV(p.name || 'Letter_(8.50_x_11.00_Inches)');
-  w.BD2(0, 0);
+  w.BD2(num(p.origin?.x), num(p.origin?.y));   // ORS3.1: the plot offset
   w.BS(p.units ?? (r.tab ? 1 : 0)); w.BS(p.rotation ?? 1); w.BS(p.plotType ?? (r.tab ? 5 : 0));
-  w.BD2(0, 0); w.BD2(0, 0);
+  w.BD2(num(p.windowMin?.x), num(p.windowMin?.y)); w.BD2(num(p.windowMax?.x), num(p.windowMax?.y));   // ORS3.1: the plot window
   if (!w.r2004) w.T8('');                      // plot view name (R13–R2000; R2004+ uses a handle)
-  w.BD(1); w.BD(num(p.drawingUnits, 1));
+  w.BD(num(p.realWorldUnits, 1)); w.BD(num(p.drawingUnits, 1));
   w.TV(p.styleSheet || '');
   w.BS(p.scaleType ?? (r.tab ? 16 : 0)); w.BD(num(p.scale, 1));
   w.BD2(0, 0);
@@ -572,9 +600,10 @@ function corners(w, r) {
 ENC.SOLID = corners; ENC.TRACE = corners;
 ENC['3DFACE'] = (w, r) => {
   entityCommon(w, r);
-  const p = [0, 1, 2, 3].map((i) => P(r.points[i] || r.points[r.points.length - 1]));
+  const pr = r.points, lastP = pr[pr.length - 1];
+  const p = [P(pr[0] || lastP), P(pr[1] || lastP), P(pr[2] || lastP), P(pr[3] || lastP)];
   const flags = r.invisibleEdges | 0;
-  const zz = p.every((q) => !q.z);
+  const zz = !p[0].z && !p[1].z && !p[2].z && !p[3].z;
   w.B(flags ? 0 : 1); w.B(zz ? 1 : 0);
   w.RD(p[0].x); w.RD(p[0].y); if (!zz) w.RD(p[0].z);
   for (let i = 1; i < 4; i++) { w.DD(p[i].x, p[i - 1].x); w.DD(p[i].y, p[i - 1].y); w.DD(p[i].z, p[i - 1].z); }
@@ -1001,18 +1030,35 @@ ENC.VIEWPORT = (w, r) => {
   if (w.r2007) { w.H(SOFT_PTR, 0); w.H(HARD_PTR, 0); w.H(SOFT_PTR, 0); w.H(HARD_OWN, 0); }
 };
 
+/**
+ * Encode a record that needs nothing from the rest of the drawing (a plain entity of a type that is not a registered class), or
+ * null when it is not one: write.js then encodes it later with the others. The bytes do not depend on when this runs (PERF.5).
+ */
+export function encodeEarly(rec, version) {
+  if (rec.encode || CLASSED[rec.t] || !ENC[rec.t] || TYPE[rec.t] === undefined) return null;
+  return encodeObject(rec, { version }, true);
+}
+
 /** Encode one record. Returns null for an unknown type. */
-export function encodeObject(rec, ctx) {
+/** `shared`: the result is a view of a buffer reused by the next call - copy it before encoding again (write.js hands it to the object store). */
+export function encodeObject(rec, ctx, shared = false) {
   if (rec.encode) return rec.encode(rec, ctx);   // records built by nongraphic-write.js / mleader-write.js / passthrough.js
   const enc = ENC[rec.t];
   if (!enc) return null;
   const type = CLASSED[rec.t] ? ctx.classNum(rec.t) : TYPE[rec.t];
   if (type === undefined) return null;
-  const w = new ObjWriter(ctx.version);
-  begin(w, type, rec);
-  enc(w, rec);
-  return finish(w);
+  // one writer is reused for every object (PERF.5); a re-entrant call gets a fresh one
+  const pooled = !poolBusy;
+  let w;
+  if (pooled) { if (!poolW || poolW.version !== ctx.version) poolW = new ObjWriter(ctx.version); else poolW.reset(); w = poolW; poolBusy = true; }
+  else w = new ObjWriter(ctx.version);
+  try {
+    begin(w, type, rec);
+    enc(w, rec);
+    return finish(w, shared && pooled);
+  } finally { if (pooled) poolBusy = false; }
 }
+let poolW = null, poolBusy = false;
 
 // ---------------------------------------------------------------- classes (ch. 10, 5.8)
 export function encodeClasses(classes, ctx) {
@@ -1055,6 +1101,7 @@ const HEADER_DEFAULTS = {
   LOFTANG1: Math.PI / 2, LOFTANG2: Math.PI / 2, LOFTPARAM: 7, LOFTNORMALS: 1, LATITUDE: 37.795, LONGITUDE: -122.394,
   TIMEZONE: -8000, LIGHTGLYPHDISPLAY: 1, TILEMODELIGHTSYNCH: 1, DWFFRAME: 2, INTERFERECOLOR: { index: 1 },
   CECOLOR: { index: 256 }, DIMLWD: -2, DIMLWE: -2, PSTYLEMODE: 1,
+  UNKNOWN_20: 10, UNKNOWN_21: 1, UNKNOWN_22: 1,   // sg-2166: the R2007+ unknowns as every AutoCAD sample (2007 … 2018) and the ODA File Converter write them (we wrote 0, 0.0, 0)
 };
 /** Header handle variables → the writer's fixed handles (write.js `H`). */
 const HEADER_HANDLES = {
@@ -1101,7 +1148,7 @@ export function encodeHeader(H, hv, ctx) {
       case 'B': w.B(v ? 1 : 0); break;
       case 'BS': w.BS(v | 0); break;
       case 'BL':
-        if (name === 'FLAGS') w.BL(29 | 0x200 | 0x800 | (val('PSTYLEMODE', 1) ? 0x2000 : 0));   // CELWEIGHT ByLayer, LWDISPLAY off, EXTNAMES
+        if (name === 'FLAGS') w.BL(29 | (val('LWDISPLAY', 0) ? 0 : 0x200) | 0x800 | (val('PSTYLEMODE', 1) ? 0x2000 : 0));   // CELWEIGHT ByLayer, LWDISPLAY (bit set = off), EXTNAMES
         else w.BL(v | 0);
         break;
       case 'BLL': w.BLL(v || 0); break;

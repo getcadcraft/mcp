@@ -38,14 +38,14 @@ const unit = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / 
 // ------------------------------------------------------------------------------------------------ modules and inverters
 /** A generic module. The numbers are typical of a ~400 Wp silicon module and are NOT from any maker's datasheet: type yours. */
 export const STARTER_MODULE = Object.freeze({
-  id: 'starter-400', name: 'Generic 400 Wp (starter values, not a maker\'s datasheet)', starter: true,
+  id: 'starter-400', name: 'Generic 400 Wp (starter values, not a maker\'s datasheet)', starter: true, // i18n-ignore: stored starter name; the page shows pv.module.starter
   wp: 400, voc: 49.5, vmp: 41.0, isc: 10.3, imp: 9.76,
   betaVoc: -0.0028, betaVmp: -0.003, gammaPmax: -0.0035, alphaIsc: 0.0005,   // per kelvin, as fractions (−0.28 %/K …)
   noct: 45, lengthMm: 1722, widthMm: 1134, thicknessMm: 30, iamB0: 0.05,
 });
 /** A generic string inverter. Starter values, not a maker's datasheet. */
 export const STARTER_INVERTER = Object.freeze({
-  id: 'starter-5k', name: 'Generic 5 kW inverter (starter values, not a maker\'s datasheet)', starter: true,
+  id: 'starter-5k', name: 'Generic 5 kW inverter (starter values, not a maker\'s datasheet)', starter: true, // i18n-ignore: stored starter name; the page shows pv.inverter.starter
   pacKw: 5, vdcMax: 600, mpptMin: 120, mpptMax: 500, mppts: 2, idcMax: 13, iscMax: 18, eta: 0.97, vac: 240, phases: 1,
 });
 
@@ -76,7 +76,7 @@ export function cleanModules(list) {
   return { modules, errors };
 }
 const CSV_COLS = ['id', 'name', 'wp', 'voc', 'vmp', 'isc', 'imp', 'beta_voc_pct', 'beta_vmp_pct', 'gamma_pmax_pct', 'alpha_isc_pct', 'noct', 'length_mm', 'width_mm', 'thickness_mm'];
-const csvCell = (s) => { let v = String(s ?? ''); if (/^[=+\-@\t\r]/.test(v) && !/^-?\d/.test(v)) v = "'" + v; return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+const csvCell = (s) => { let v = String(s ?? ''); if (/^'*[=+\-@\t\r]/.test(v) && !/^-?\d+([.,]\d+)?([eE][+-]?\d+)?$/.test(v)) v = "'" + v; return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
 /** The table as CSV (coefficients in % per kelvin, as datasheets print them). */
 export const modulesCsv = (list) => [CSV_COLS.join(',')].concat(list.map((m) => [m.id, m.name, m.wp, m.voc, m.vmp, m.isc, m.imp, m.betaVoc * 100, (m.betaVmp ?? m.betaVoc) * 100, m.gammaPmax * 100, m.alphaIsc * 100, m.noct, m.lengthMm, m.widthMm, m.thicknessMm].map(csvCell).join(','))).join('\n');
 function csvLine(line) {
@@ -94,7 +94,7 @@ export function parseModulesCsv(text) {
   const head = csvLine(lines[0]).map((h) => h.trim().toLowerCase());
   const need = ['id', 'wp', 'voc', 'vmp', 'isc', 'imp', 'length_mm', 'width_mm', 'noct'];
   if (need.some((k) => !head.includes(k))) return { modules: [], errors: [{ index: 0, id: '', keys: ['columns'] }] };
-  const rows = lines.slice(1, 2001).map((l) => { const c = csvLine(l), g = (k) => { const i = head.indexOf(k); return i < 0 ? undefined : c[i]; }; const pct = (k) => (g(k) === undefined || g(k) === '' ? undefined : Number(g(k)) / 100);
+  const rows = lines.slice(1, 2001).map((l) => { const c = csvLine(l), g = (k) => { const i = head.indexOf(k); return i < 0 ? undefined : k === 'id' || k === 'name' ? c[i]?.replace(/^'(?='*[=+\-@\t\r])/, '') : c[i]; }; const pct = (k) => (g(k) === undefined || g(k) === '' ? undefined : Number(g(k)) / 100);
     return { id: g('id'), name: g('name'), wp: g('wp'), voc: g('voc'), vmp: g('vmp'), isc: g('isc'), imp: g('imp'), betaVoc: pct('beta_voc_pct'), betaVmp: pct('beta_vmp_pct'), gammaPmax: pct('gamma_pmax_pct'), alphaIsc: pct('alpha_isc_pct'),
       noct: g('noct'), lengthMm: g('length_mm'), widthMm: g('width_mm'), thicknessMm: g('thickness_mm') }; });
   return cleanModules(rows);

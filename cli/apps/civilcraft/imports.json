@@ -1,5 +1,5 @@
 {
- "delaunator": "/assets/vendor/delaunator/current/index.js",
- "robust-predicates": "/assets/vendor/robust-predicates/current/index.js",
- "proj4": "/assets/vendor/proj4/current/proj4.esm.min.js"
+ "delaunator": "/assets/vendor/delaunator/5.1.0/index.js",
+ "robust-predicates": "/assets/vendor/robust-predicates/3.0.3/index.js",
+ "proj4": "/assets/vendor/proj4/2.22.0/proj4.esm.min.js"
 }

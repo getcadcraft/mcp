@@ -22,12 +22,15 @@ import { unescapeText } from './dxf-decode.js';
 const CODE_RE = /^\\[fFcCHhQqTtWwAapN][^;]*;/;
 const SIMPLE = new Set(['L', 'l', 'O', 'o', 'K', 'k', 'X']);
 
-/** Raw MTEXT string → tokens [{ kind: 'text' | 'para' | 'esc' | 'code' | 'stack' | 'open' | 'close', src, plain }]. */
+/** Raw MTEXT string → tokens [{ kind: 'text' | 'tab' | 'para' | 'esc' | 'code' | 'stack' | 'open' | 'close', src, plain }]. */
 export function tokenize(raw) {
   const s = String(raw ?? '');
   const out = [];
   let i = 0, buf = '';
-  const flush = () => { if (buf) { out.push({ kind: 'text', src: buf, plain: unescapeText(buf).replace(/\^I|\t/g, ' ') }); buf = ''; } };
+  const flush = () => {   // a tab (or ^I) is a token of its own: it reads as a blank, and the layout moves the next run to a tab stop
+    for (const part of buf.split(/(\^I|\t)/)) if (part) out.push(part === '\t' || part === '^I' ? { kind: 'tab', src: part, plain: ' ' } : { kind: 'text', src: part, plain: unescapeText(part) });
+    buf = '';
+  };
   while (i < s.length) {
     const c = s[i];
     if (c === '{') { flush(); out.push({ kind: 'open', src: '{', plain: '' }); i++; continue; }
@@ -60,15 +63,15 @@ export const plainOf = (raw) => plainJoin(tokenize(raw));
 const LEAD_Q = /^\\Q[-\d.]+;/;
 export function hasFormatting(raw) {
   const toks = tokenize(String(raw ?? '').replace(LEAD_Q, ''));
-  return toks.some((t) => t.kind === 'code' || t.kind === 'stack');
+  return toks.some((t) => t.kind === 'code' || t.kind === 'stack' || t.kind === 'tab');
 }
 
-const BASE = Object.freeze({ color: null, b: false, i: false, u: false, o: false, k: false, h: null, w: null, obl: null, tr: null, font: null });
+const BASE = Object.freeze({ color: null, b: false, i: false, u: false, o: false, k: false, h: null, w: null, obl: null, tr: null, font: null, pi: 0, pl: 0, pq: null, px: false, pt: null });
 function applyCode(st, src) {
   const k = src[1], v = src.slice(2, -1);
   const next = { ...st };
   switch (k) {
-    case 'C': { const n = parseInt(v, 10); next.color = n > 0 && n < 256 ? { aci: n } : null; break; }
+    case 'C': { const n = parseInt(v, 10); next.color = n >= 0 && n < 256 ? { aci: n } : null; break; }   // 0 = ByBlock (mtext-draw.js runColor); 256 ByLayer: the layer's, put in by walk.js byLayerRuns (here: the object's)
     case 'c': {
       const n = parseInt(v, 10);
       if (Number.isFinite(n) && n >= 0 && n <= 0xffffff) { const r = n & 255, g = (n >> 8) & 255, b = (n >> 16) & 255; next.color = { rgb: '#' + [r, g, b].map((x) => x.toString(16).padStart(2, '0')).join('') }; }
@@ -77,10 +80,32 @@ function applyCode(st, src) {
     case 'F': case 'f': {
       const parts = v.split('|');
       next.font = parts[0] || null;
+      if (k === 'F' && next.font) next.shx = true; else delete next.shx;   // \F names a shape font's file (dim, txt.shx), \f a typeface (shx-text.js)
       for (const p of parts.slice(1)) { if (p === 'b1') next.b = true; else if (p === 'b0') next.b = false; else if (p === 'i1') next.i = true; else if (p === 'i0') next.i = false; }
       break;
     }
-    case 'H': case 'h': { const x = /x$/i.test(v), n = parseFloat(v); next.h = Number.isFinite(n) && n > 0 ? (x ? { rel: n } : { abs: n }) : null; break; }
+    case 'H': case 'h': {   // \H2x scales the height the text is in at that point, as AutoCAD does (\H0.6x;…\H1x; stays at 0.6), not the object's own
+      const x = /x$/i.test(v), n = parseFloat(v);
+      next.h = !(Number.isFinite(n) && n > 0) ? null : !x ? { abs: n } : st.h?.abs ? { abs: st.h.abs * n } : { rel: (st.h?.rel ?? 1) * n };
+      break;
+    }
+    case 'p': {   // paragraph: \pi<first-line indent>,l<left indent>,q<l|c|r|j|d alignment>,t<tab stop>,<tab stop>…
+      // \px…: from here on the text's indents and tab stops count in text heights, not drawing units (as \H1.5x is a height in text
+      // heights). Measured in AutoCAD 2027: \pxi-1.5,l3,t3 in a text 2.98 high sets its numbers 4.4 in and its words 8.9 in; the
+      // paragraphs after a \px one keep counting so (\pxi12.6; … \P\pi3.96; in a text 1.12 high: 4.4 in); \pi4.7 alone is 4.7 units.
+      if (v[0] === 'x') next.px = true;
+      let tabs = null;
+      for (const part of v.replace(/^x/, '').split(',')) {
+        const m = /^([il])(-?[\d.]+)$/.exec(part), q = /^q([lcrjd])$/.exec(part), t = /^t[a-z]?(-?[\d.]+)$/.exec(part);
+        if (m) next[m[1] === 'i' ? 'pi' : 'pl'] = parseFloat(m[2]) || 0;
+        if (q) next.pq = q[1] === 'c' ? 'center' : q[1] === 'r' ? 'right' : 'left';   // \pxqc: the lines centred in the text's width, whatever its attachment point; justified and distributed are set left
+        if (t) { tabs = [parseFloat(t[1])]; next.pt = tabs; }   // the paragraph's own tab stops, from the text's left edge; the numbers after it are more of them
+        else if (tabs && /^-?[\d.]+$/.test(part)) tabs.push(parseFloat(part));
+        else tabs = null;
+      }
+      if (next.pt && next.pt !== st.pt) next.pt = Object.freeze(next.pt.filter((n) => Number.isFinite(n) && n > 0).sort((a, b) => a - b));
+      break;
+    }
     case 'W': case 'w': { const n = parseFloat(v); next.w = Number.isFinite(n) && n > 0 ? n : null; break; }
     case 'Q': case 'q': { const n = parseFloat(v); next.obl = Number.isFinite(n) ? n : null; break; }
     case 'T': case 't': { const n = parseFloat(v); next.tr = Number.isFinite(n) && n > 0 ? n : null; break; }
@@ -106,8 +131,9 @@ export function parse(raw) {
     if (t.kind === 'para') { segs.push({ para: true, text: '\n', st }); continue; }
     if (!t.plain) continue;
     const last = segs[segs.length - 1];
+    if (t.kind === 'tab') { segs.push({ text: ' ', st, tab: true }); continue; }
     if (t.kind === 'stack') segs.push({ text: t.plain, st, stack: { num: t.num, den: t.den, sep: t.sep } });
-    else if (last && !last.para && !last.stack && last.st === st) last.text += t.plain;
+    else if (last && !last.para && !last.stack && !last.tab && last.st === st) last.text += t.plain;
     else segs.push({ text: t.plain, st });
   }
   return { segs, plain: segs.map((g) => g.text).join('') };

@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/* i18n-ignore-file: help topic data of the CH.19 to CH.27 panels; no host mounts this folder yet (words.js header, rule 41), so no page shows these words today. They get keys when a host mounts it. */
 /**
  * help.js — help topics for the CH.19 to CH.27 areas (0.8 Track CH, CH.32), as data a host's help system can show. Plain text paragraphs; every topic says what it
  * does NOT do and ends with the not-an-approval line. No claim goes beyond what the tests prove (see the session log's Results).
@@ -13,7 +14,7 @@ export const TOPICS = [
     'Limits come from a pack a person typed with the regulation open. Without a pack nothing is compared. A pack nobody has confirmed says so on every result.', END] },
   { id: 'water', title: 'Water and wastewater', body: [
     'Tanks in series with an internal recycle, a sludge return and a clarifier, using the published activated sludge model number 1 (13 components, 8 processes). The result is a steady state with a COD and nitrogen balance that must close.',
-    'The clarifier takes the fraction of solids you say it captures; there is no settling model. Temperature correction, other models and membranes are not built.',
+    'The clarifier is either the ten-layer settler of the BSM1 benchmark (Takacs settling velocity; effluent solids, underflow and the sludge blanket) or the fraction of solids you say it captures. A water temperature corrects the growth, decay, hydrolysis and ammonification rates, with a warning outside 10 to 15 C. The BSM1 steady state is reproduced by the tests.',
     'Screens, an ideal settling basin, a granular filter and Chick-Watson disinfection are separate calculators. Basin footprints go to the site plan as areas.', END] },
   { id: 'structures', title: 'Structures and estimates', body: [
     'Type a SMILES string and get the formula, molar mass, a drawing and a MOL file. Group-contribution (Joback) estimates give boiling point, critical constants, formation values and a heat capacity for the simple groups the table holds.',

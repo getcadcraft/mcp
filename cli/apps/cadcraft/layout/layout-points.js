@@ -34,7 +34,7 @@ const MAX_BAD = 200;
 
 export function formatPoints(points, { format = 'PNEZD', delimiter = ',', dec = 3 } = {}) {
   const cols = POINT_FORMATS[format] || POINT_FORMATS.PNEZD;
-  const q = (s) => (s.includes(delimiter) || /["\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s);
+  const q = (s) => { s = String(s); if (/^'*[=+\-@\t\r]/.test(s) && !/^-?\d+([.,]\d+)?([eE][+-]?\d+)?$/.test(s)) s = "'" + s; return s.includes(delimiter) || /["\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const num = (v) => (Number.isFinite(v) ? (Math.abs(v) < 0.5 * 10 ** -dec ? 0 : v).toFixed(dec) : '');
   const cell = (p, c) => ({ P: q(p.n), N: num(p.y), E: num(p.x), Z: num(p.z), D: q(p.d || '') })[c];
   return points.map((p) => cols.map((c) => cell(p, c)).join(delimiter)).join('\r\n') + (points.length ? '\r\n' : '');
@@ -43,10 +43,35 @@ export function formatPoints(points, { format = 'PNEZD', delimiter = ',', dec = 
 const isNum = (s) => typeof s === 'string' && /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(s.trim());
 const cleanText = (s) => String(s).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 200);
 
+/** A Set of strings with no ceiling: one JavaScript Set stops at 16,777,216 entries ("Set maximum size exceeded"), which a point file of 17 million points reaches. */
+class BigSet {
+  constructor() { this.sets = [new Set()]; }
+  has(k) { for (let i = 0; i < this.sets.length; i++) if (this.sets[i].has(k)) return true; return false; }
+  add(k) { let s = this.sets[this.sets.length - 1]; if (s.size >= 8000000) { s = new Set(); this.sets.push(s); } s.add(k); return this; }
+}
+
+/** The lines of `text` one at a time, exactly String(text).split(/\r\n|\r|\n/), with a leading BOM dropped. `text` is a string or the parts of a file
+ *  too big for one string (PERF.20: textin.js TextParts, or an array of strings cut anywhere, even between a CR and its LF). */
+function* pointLines(text) {
+  const parts = typeof text === 'string' ? [text] : Array.isArray(text) ? text : (text && Array.isArray(text.parts) ? text.parts : [String(text ?? '')]);
+  let carry = '', cr = false, first = true;
+  for (let part of parts) {
+    if (!part) continue;
+    if (first) { part = part.replace(/^﻿/, ''); first = false; if (!part) continue; }
+    if (cr && part.charCodeAt(0) === 10) { cr = false; part = part.slice(1); if (!part) continue; }   // the LF of a CRLF cut between two parts
+    const lines = (carry ? carry + part : part).split(/\r\n|\r|\n/);
+    carry = lines.pop();
+    cr = part.charCodeAt(part.length - 1) === 13;
+    for (let i = 0; i < lines.length; i++) yield lines[i];
+  }
+  yield carry;
+}
+
+const unguard = (s) => s.replace(/^'(?='*[=+\-@\t\r])/, '');   // the ' writePoints puts before a formula character
 export function parsePoints(text, { format = 'auto', prefer = 'PNEZD' } = {}) {
-  const raw = String(text ?? '').replace(/^﻿/, '').split(/\r\n|\r|\n/);
   const rows = [];
-  raw.forEach((line, i) => { const s = line.trim(); if (s && !s.startsWith('#') && !s.startsWith(';') && !s.startsWith('//')) rows.push({ line: i + 1, text: line }); });
+  let li = 0;
+  for (const line of pointLines(text ?? '')) { li++; const s = line.trim(); if (s && !s.startsWith('#') && !s.startsWith(';') && !s.startsWith('//')) rows.push({ line: li, text: line }); }
   const out = { points: [], format: null, formatFrom: '', delimiter: null, header: null, bad: [], badCount: 0, duplicates: 0 };
   if (!rows.length) return out;
   const delim = detectDelimiter(rows.slice(0, 20).map((r) => r.text));
@@ -70,7 +95,7 @@ export function parsePoints(text, { format = 'auto', prefer = 'PNEZD' } = {}) {
   out.format = fmt;
   const cols = fmt.split('');
   const iP = cols.indexOf('P'), iN = cols.indexOf('N'), iE = cols.indexOf('E'), iZ = cols.indexOf('Z'), iD = cols.indexOf('D');
-  const seen = new Set();
+  const seen = new BigSet();
   let auto = 0;
   const bad = (r, code, extra = {}) => { out.badCount++; if (out.bad.length < MAX_BAD) out.bad.push({ line: r.line, text: r.text.slice(0, 160), code, ...extra }); };
   for (let k = start; k < rows.length; k++) {
@@ -81,12 +106,12 @@ export function parsePoints(text, { format = 'auto', prefer = 'PNEZD' } = {}) {
     const N = c[iN], E = c[iE], Z = c[iZ];
     if (!isNum(N) || !isNum(E)) { bad(r, 'ne'); continue; }
     if (Z !== undefined && Z !== '' && !isNum(Z)) { bad(r, 'z'); continue; }
-    let n = iP >= 0 ? String(c[iP] ?? '').trim() : '';
+    let n = iP >= 0 ? unguard(String(c[iP] ?? '').trim()) : '';
     if (iP >= 0 && !n) { bad(r, 'nonum'); continue; }
     if (iP < 0) { do n = String(++auto); while (seen.has(n)); }
     if (seen.has(n)) { out.duplicates++; bad(r, 'twice', { num: n }); continue; }
     seen.add(n);
-    out.points.push({ n: cleanText(n), x: Number(E), y: Number(N), z: Z === undefined || Z === '' ? null : Number(Z), d: iD >= 0 ? cleanText(c[iD] ?? '') : '' });
+    out.points.push({ n: cleanText(n), x: Number(E), y: Number(N), z: Z === undefined || Z === '' ? null : Number(Z), d: iD >= 0 ? cleanText(unguard(c[iD] ?? '')) : '' });
   }
   return out;
 }
@@ -189,7 +214,7 @@ export function compareTable(cmp, { head, status, dec = 3 }) {
 export function csv(rows) {
   const cell = (v) => {
     let s = String(v ?? '');
-    if (/^[=+\-@]/.test(s) && !/^-?\d/.test(s)) s = "'" + s;
+    if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+([.,]\d+)?([eE][+-]?\d+)?$/.test(s)) s = "'" + s;
     return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   };
   return rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';

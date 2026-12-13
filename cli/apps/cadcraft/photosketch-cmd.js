@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /**
  * photosketch-cmd.js — PHOTOSKETCH (0.8 EG.36): a photo of a hand sketch on paper becomes lines and arcs at a scale, a layer for each
- * pen colour. The engine is photosketch.js (on lib/raster); nothing is sent anywhere.
+ * pen colour. The engine is photosketch/photosketch.js (on lib/raster); nothing is sent anywhere.
  *   PHOTOSKETCH (PSK)   choose the photo, Paper / Scale / Colours, Run, then the lower-left corner of the result
  */
 import { t } from './i18n.js';
 import { commandRegistry } from './commands.js';
 import { readScan, sniffScan, RasterError } from './raster/index.js';
-import { sketchFromPhoto } from './photosketch.js';
+import { sketchFromPhoto } from './photosketch/photosketch.js';
 import { PAPERS } from './sheets.js';
 
 const def = commandRegistry.add, opt = commandRegistry.option;
@@ -22,7 +22,7 @@ def('PHOTOSKETCH', ['PSK'], async (c) => {
   if (!sniffScan(bytes)) { c.print(t('scan.err.not_scan', { detail: f.name })); return; }
   const S = { paper: 'auto', scale: 1, colours: true };
   for (;;) {
-    const k = keyOf(await c.keyword(t('psk.prompt', { paper: S.paper === 'auto' ? t('autosheet.auto') : S.paper, scale: S.scale, colours: t(S.colours ? 'auto.on' : 'auto.off') }), { options: [opt('P', 'Paper'), opt('S', 'Scale'), opt('C', 'Colours'), opt('R', 'Run')], default: 'R' }));
+    const k = keyOf(await c.keyword(t('psk.prompt', { paper: S.paper === 'auto' ? t('autosheet.auto') : S.paper, scale: S.scale, colours: t(S.colours ? 'auto.on' : 'auto.off') }), { options: [opt('P', 'Paper'), opt('S', 'Scale'), opt('C', 'Colors'), opt('R', 'Run')], default: 'R' }));
     if (!k) return;
     if (k === 'R') break;
     if (k === 'P') { const v = String(await c.string(t('autosheet.prompt.paper'), { default: S.paper }) || '').trim().toLowerCase(); if (v === 'auto' || PAPERS.some((p) => p.key === v)) S.paper = v; else c.print(t('autosheet.paper.unknown', { keys: PAPERS.map((p) => p.key).join(', ') })); }

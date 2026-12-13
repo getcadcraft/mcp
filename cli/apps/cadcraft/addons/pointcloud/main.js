@@ -15,6 +15,7 @@ import { createCloudView } from './cloud-view.js';
 import { mountPanel } from './cloud-panel.js';
 import { mountClean } from './clean-ui.js';
 import { mountSection } from './section-strip.js';
+import { mountCompare } from './compare-ui.js';   // 0.10 SU.1809: mounted only for a host that can hand over its model (model())
 
 export async function activate(api) {
   PC0.configure(hostMod.engineDeps());
@@ -37,7 +38,9 @@ export async function activate(api) {
   ctx.on('edited', () => ctx.view.reload());
 
   const classifyMod = hostMod.ground ? await import('./classify-ui.js') : null;   // only the apps that carry the ground modules have this file
-  const folds = [mountClean(ctx), classifyMod ? classifyMod.mountClassify(ctx) : null, mountSection(ctx)].filter(Boolean);
+  const terrainMod = typeof hostMod.makeTerrain === 'function' ? await import('./terrain-ui.js') : null;   // 0.13 FX.719: only BimCraft's host can make terrain
+  const turnFold = typeof hostMod.mountTurnFold === 'function' ? hostMod.mountTurnFold(ctx) : null;   // 0.14: which way is up (BimCraft)
+  const folds = [turnFold, mountClean(ctx), classifyMod ? classifyMod.mountClassify(ctx) : null, terrainMod ? terrainMod.mountTerrainFold(ctx, hostMod) : null, mountSection(ctx), typeof hostMod.model === 'function' ? mountCompare(ctx, hostMod) : null].filter(Boolean);
   api.ui.panelTab({
     id: 'pointcloud', title: api.t('pc.name'),
     render: (body) => {
@@ -45,6 +48,7 @@ export async function activate(api) {
       body.append(root);
       mountPanel(ctx, root, { folds, plan: ctx.plan });
       const f = root.querySelector('[data-pc-file]'); if (f) f.accept = hostMod.accept;
+      const fl = f && f.closest('label')?.querySelector('.pc-field-l'); if (fl) fl.textContent = api.t('pc.file.scan');   // FX.325: the shared panel's own label (pc.file) says LAS or LAZ, true only in CivilCraft; these hosts open more kinds
       const pl = root.querySelector('[data-pc-plan]'); if (pl && pl.closest('label')) pl.closest('label').remove();   // no plan raster in this app
       const edl = root.querySelector('[data-pc-edl]'); if (edl) edl.checked = ctx.view.edl;
       root.querySelector('[data-pc-sec="open"] summary')?.after(el('p', { className: 'pc-note', 'data-pcx-note': '' }, api.t(hostMod.ground ? 'pcx.note.bim' : 'pcx.note.cad')));

@@ -9,7 +9,9 @@
  *             coordinates — the caller turns it into sheet mm), off:[dx,dy] (sheet mm from the
  *             attachment point to the symbol) }
  *   datum   { letter }                                  datum feature symbol (ASME Y14.5)
- *   fcf     { char, dia, tol, mod, datums:[{letter, mod}] }   feature control frame (ASME Y14.5)
+ *   fcf     { char, dia, tol, mod, datums:[{letter, mod, pre?, post?}], pre?, post?, above?, below? }   feature control frame (ASME Y14.5)
+ *           pre / post: text in the tolerance cell (12), above / below: one line each (40), per datum pre / post (6);
+ *           text may hold symbol codes {dia} {sdia} {square} {proj} {free} {tangent} {unequal} {stat} {cont} {between}  (MW.78)
  *   finish  { ra, process:'any'|'removal'|'noRemoval', note }  surface texture (ASME Y14.36 / ISO 1302)
  *
  * Proportions: ASME Y14.5-2018 Fig. 3-1 / 3-2 give symbol sizes as multiples of the lettering
@@ -19,8 +21,10 @@
  * are not sure of are not claimed: the shapes are drawn to these ratios, not traced.
  * Display list units: sheet millimetres, origin lower-left, y up (as drawing.js makeDrawing).
  */
-import { charAdvance } from './font.js';
+import { readColor } from './drawing-color.js';
+import { charAdvance, CP1252 } from './font.js';
 import { t as tr } from './i18n.js';
+import { readAnchor } from './drawing-anchors.js';   // ORS4.15
 
 export const DRAW = {
   h: 3.5,          // lettering height (mm)
@@ -57,6 +61,9 @@ export const PROCESSES = {
 };
 const MODS = ['', 'M', 'L'];
 
+/** MW.78: the optional text keys that are set (an older record has none of them). */
+const extra = (o, keys) => { const r = {}; for (const k of keys) if (typeof o[k] === 'string' && o[k] !== '') r[k] = o[k]; return r; };
+
 export function newAnnotation(kind, props = {}) {
   const base = { id: props.id || 'g1', kind, view: props.view || 'front', at: props.at ? [...props.at] : [0, 0], off: props.off ? [...props.off] : [12, 10] };
   if (kind === 'datum') return { ...base, letter: props.letter || 'A' };
@@ -65,24 +72,85 @@ export function newAnnotation(kind, props = {}) {
     const c = CHARACTERISTICS[char];
     return {
       ...base, char, dia: props.dia ?? (char === 'position'), tol: props.tol ?? 0.1, mod: props.mod || '',
-      datums: props.datums ? props.datums.map((d) => ({ letter: d.letter, mod: d.mod || '' })) : c && c.datums === 'required' ? [{ letter: 'A', mod: '' }] : [],
+      datums: props.datums ? props.datums.map((d) => ({ letter: d.letter, mod: d.mod || '', ...extra(d, ['pre', 'post']) })) : c && c.datums === 'required' ? [{ letter: 'A', mod: '' }] : [],
+      ...extra(props, ['pre', 'post', 'above', 'below']),
     };
   }
   if (kind === 'finish') return { ...base, ra: props.ra ?? 1.6, process: props.process || 'removal', note: props.note || '' };
+  if (kind === 'weld') return { ...base, arrow: props.arrow === undefined ? { type: 'fillet', size: '', length: '' } : props.arrow, other: props.other || null, around: !!props.around, field: !!props.field, tail: props.tail || '' };   // ORS4.13
   throw new Error(tr('model.gdt.unknown_kind'));
 }
 
+// ORS4.13: welding symbols and the fuller surface texture symbol
+export const WELD_TYPES = ['fillet', 'square', 'v', 'bevel', 'plug', 'spot'];
+export const ROUGHNESS = ['Ra', 'Rz'];
+export const LAYS = ['', 'parallel', 'square', 'cross', 'multi', 'circular', 'radial'];
+const weldSide = (v) => v === null || v === undefined || (typeof v === 'object' && WELD_TYPES.includes(v.type) && ['size', 'length'].every((k) => typeof v[k] === 'string' && v[k].length <= 12));
+
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
+
+// ---------------------------------------------------------------- MW.78: text and symbols in a frame
+
+/** Symbol codes a frame's text may hold, written {name}; the drawing of each is ours (see richSymbol). */
+export const RICH_SYMBOLS = ['dia', 'sdia', 'square', 'proj', 'free', 'tangent', 'unequal', 'stat', 'cont', 'between'];
+/** Characters the font draws: ASCII, Latin-1 and the Windows-1252 extras. */
+const drawable = (ch) => { const c = ch.codePointAt(0); return (c >= 32 && c < 127) || (c >= 160 && c <= 255) || CP1252[ch] !== undefined; };
+
+/** Split text into runs: [{ text }, { sym }]; { error: [key, params] } when it cannot be drawn. */
+export function richTokens(s) {
+  const out = [];
+  let buf = '';
+  const str = String(s ?? '');
+  for (let i = 0; i < str.length;) {
+    const ch = String.fromCodePoint(str.codePointAt(i));
+    if (ch === '{') {
+      const j = str.indexOf('}', i);
+      if (j < 0) return { error: ['model.gdt.err.brace', {}] };
+      const name = str.slice(i + 1, j);
+      if (!RICH_SYMBOLS.includes(name)) return { error: ['model.gdt.err.symbol', { name: name.slice(0, 20) }] };
+      if (buf) out.push({ text: buf });
+      buf = '';
+      out.push({ sym: name });
+      i = j + 1;
+      continue;
+    }
+    if (ch === '}' || !drawable(ch)) return { error: ['model.gdt.err.char', { ch }] };
+    buf += ch;
+    i += ch.length;
+  }
+  if (buf) out.push({ text: buf });
+  return out;
+}
+/** Characters counted as the reader sees them: a symbol is one. */
+const richLen = (toks) => toks.reduce((n, t) => n + (t.sym ? 1 : [...t.text].length), 0);
+/** null when the cell text is right (or absent), else a plain-English reason. */
+function richCheck(v, max) {
+  if (v === undefined || v === null || v === '') return null;
+  if (typeof v !== 'string') return tr('model.gdt.err.text_type');
+  const toks = richTokens(v);
+  if (toks.error) return tr(toks.error[0], toks.error[1]);
+  if (richLen(toks) > max) return tr(max > 12 ? 'model.gdt.err.line_long' : 'model.gdt.err.cell_long', { max });
+  return null;
+}
 
 /** null when the annotation is right, else a plain-English reason. */
 export function validate(a) {
   if (!a || typeof a !== 'object') return tr('model.gdt.missing');
-  if (!VIEW_NAMES.includes(a.view)) return tr('model.gdt.unknown_view');
+  if (!VIEW_NAMES.includes(a.view) && !/^v[1-9]\d{0,4}$/.test(a.view)) return tr('model.gdt.unknown_view');   // ORS4.12: or an added view
   if (a.kind === 'datum') return DATUM_LETTERS.includes(a.letter) ? null : tr('model.gdt.datum_letter');
   if (a.kind === 'finish') {
     if (!fin(a.ra) || a.ra <= 0 || a.ra > 1000) return tr('model.gdt.ra_range');
     if (!PROCESSES[a.process]) return tr('model.gdt.process_unknown');
     if (typeof a.note !== 'string' || a.note.length > 40) return tr('model.gdt.note_long');
+    if (a.param !== undefined && !ROUGHNESS.includes(a.param)) return tr('draw.weld.err.param');   // ORS4.13
+    if (a.lay !== undefined && !LAYS.includes(a.lay)) return tr('draw.weld.err.lay');
+    if (a.allowance !== undefined && !(fin(a.allowance) && a.allowance > 0 && a.allowance <= 1000)) return tr('draw.weld.err.allowance');
+    return null;
+  }
+  if (a.kind === 'weld') {   // ORS4.13
+    if (!weldSide(a.arrow) || !weldSide(a.other)) return tr('draw.weld.err.side');
+    if (!a.arrow && !a.other) return tr('draw.weld.err.none');
+    if (typeof a.tail !== 'string' || a.tail.length > 40) return tr('model.gdt.note_long');
     return null;
   }
   if (a.kind !== 'fcf') return tr('model.gdt.unknown_kind');
@@ -95,8 +163,10 @@ export function validate(a) {
   if (!Array.isArray(a.datums) || a.datums.length > 3) return tr('model.gdt.max_datums');
   if (c.datums === 'none' && a.datums.length) return tr('model.gdt.form_no_datums', { label: c.label });
   if (c.datums === 'required' && !a.datums.length) return tr('model.gdt.needs_datum', { label: c.label });
+  for (const [k, max] of [['pre', 12], ['post', 12], ['above', 40], ['below', 40]]) { const w = richCheck(a[k], max); if (w) return w; }   // MW.78
   const seen = new Set();
   for (const d of a.datums) {
+    for (const k of ['pre', 'post']) { const w = richCheck(d && d[k], 6); if (w) return w; }
     if (!d || !DATUM_LETTERS.includes(d.letter)) return tr('model.gdt.datum_ref_letter');
     if (seen.has(d.letter)) return tr('model.gdt.datum_twice', { letter: d.letter });
     seen.add(d.letter);
@@ -121,17 +191,25 @@ export function readNotes(raw) {
     if (!n || typeof n !== 'object') throw bad('model.gdt.note.not_note');
     if (typeof n.id !== 'string' || !/^g\d{1,9}$/.test(n.id) || ids.has(n.id)) throw bad('model.gdt.note.bad_id');
     ids.add(n.id);
-    if (!['datum', 'fcf', 'finish'].includes(n.kind)) throw bad('model.gdt.note.unknown_kind');
-    if (!VIEW_NAMES.includes(n.view)) throw bad('model.gdt.note.unknown_view');
+    if (!['datum', 'fcf', 'finish', 'weld'].includes(n.kind)) throw bad('model.gdt.note.unknown_kind');   // ORS4.13: weld
+    if (!VIEW_NAMES.includes(n.view) && !/^v[1-9]\d{0,4}$/.test(n.view)) throw bad('model.gdt.note.unknown_view');   // ORS4.12: or an added view
     if (!pair(n.at, 1e6)) throw bad('model.gdt.note.bad_at');
     if (!pair(n.off, 2000)) throw bad('model.gdt.note.bad_off');
     const a = { id: n.id, kind: n.kind, view: n.view, at: [...n.at], off: [...n.off] };
+    if (n.ref !== undefined && n.ref !== null) { const r = readAnchor(n.ref); if (!r || r.k === 'uv') throw bad('model.gdt.note.bad_at'); a.ref = r; }   // ORS4.15: the edge the symbol holds
+    if (n.on !== undefined) { if (typeof n.on !== 'string' || !/^a[1-9]\d{0,5}$/.test(n.on) || !fin(n.t) || n.t < 0 || n.t > 1) throw bad('model.gdt.note.bad_at'); a.on = n.on; a.t = n.t; }   // MW.79: on an alignment line
     if (n.kind === 'datum') a.letter = clean(n.letter, 2);
-    else if (n.kind === 'finish') Object.assign(a, { ra: n.ra, process: n.process, note: clean(n.note, 40) });
-    else {
+    else if (n.kind === 'finish') { Object.assign(a, { ra: n.ra, process: n.process, note: clean(n.note, 40) }); for (const k of ['param', 'lay', 'allowance']) if (n[k] !== undefined && n[k] !== '' && !(k === 'param' && n[k] === 'Ra')) a[k] = n[k]; }   // ORS4.13
+    else if (n.kind === 'weld') {   // ORS4.13
+      const side = (v) => (v && typeof v === 'object' ? { type: v.type, size: clean(v.size, 12), length: clean(v.length, 12) } : null);
+      Object.assign(a, { arrow: side(n.arrow), other: side(n.other), around: n.around === true, field: n.field === true, tail: clean(n.tail, 40) });
+    } else {
       if (!Array.isArray(n.datums) || n.datums.length > 3) throw bad('model.gdt.note.bad_datums');
-      Object.assign(a, { char: n.char, dia: n.dia === true, tol: n.tol, mod: n.mod ?? '', datums: n.datums.map((d) => ({ letter: clean(d && d.letter, 2), mod: (d && d.mod) ?? '' })) });
+      const txt = (o, keys) => { const r = {}; for (const k of keys) if (o && typeof o[k] === 'string' && o[k] !== '') r[k] = clean(o[k], 400); return r; };   // MW.78: cut by validate, not here
+      Object.assign(a, { char: n.char, dia: n.dia === true, tol: n.tol, mod: n.mod ?? '', datums: n.datums.map((d) => ({ letter: clean(d && d.letter, 2), mod: (d && d.mod) ?? '', ...txt(d, ['pre', 'post']) })), ...txt(n, ['pre', 'post', 'above', 'below']) });
     }
+    if (typeof n.src === 'string' && /^[A-Za-z0-9_-]{1,24}$/.test(n.src)) a.src = n.src;   // 0.14 MW.405: the annotation on the part this symbol was made from
+    if (readColor(n.color)) a.color = readColor(n.color);   // MW.178
     const why = validate(a);
     if (why) throw new Error(tr('model.gdt.note.invalid', { n: i + 1, why: why.replace(/\.$/, '').replace(/^./, (c) => c.toLowerCase()) }));
     return a;
@@ -143,11 +221,20 @@ const num = (v) => String(Number(v.toFixed(4)));
 /** Short ASCII description for lists. */
 export function describe(a) {
   if (a.kind === 'datum') return tr('model.gdt.describe.datum', { letter: a.letter });
-  if (a.kind === 'finish') return a.note ? tr('model.gdt.describe.finish_note', { ra: num(a.ra), process: PROCESSES[a.process], note: a.note }) : tr('model.gdt.describe.finish', { ra: num(a.ra), process: PROCESSES[a.process] });
+  if (a.kind === 'finish') { const s = a.note ? tr('model.gdt.describe.finish_note', { ra: num(a.ra), process: PROCESSES[a.process], note: a.note }) : tr('model.gdt.describe.finish', { ra: num(a.ra), process: PROCESSES[a.process] }); return a.param === 'Rz' ? s.replace('Ra', 'Rz') : s; }
+  if (a.kind === 'weld') {   // ORS4.13
+    const side = (v, key) => (v ? tr(key, { type: tr('draw.weld.type.' + v.type), size: [v.size, v.length].filter(Boolean).join(' / ') }) : '');
+    return [side(a.arrow, 'draw.weld.describe.arrow'), side(a.other, 'draw.weld.describe.other'), a.around ? tr('draw.weld.around') : '', a.field ? tr('draw.weld.field') : '', a.tail].filter(Boolean).join(' | ');
+  }
   const c = CHARACTERISTICS[a.char];
   const m = (x) => (x ? ' (' + x + ')' : '');
   const label = c.label.replace(/ \(.*\)$/, ''), tol = num(a.tol);
-  return [(a.dia ? tr('model.gdt.describe.tol_dia', { label, tol }) : tr('model.gdt.describe.tol', { label, tol })) + m(a.mod), ...a.datums.map((d) => d.letter + m(d.mod))].join(' | ');
+  const say = (v) => (richTokens(v) || []).map((t) => (t.sym ? ' ' + tr('model.gdt.sym.' + t.sym) + ' ' : t.text)).join('').replace(/ {2,}/g, ' ').trim();   // MW.78: symbols in words
+  const around = (o, s) => [o.pre ? tr('model.gdt.describe.before', { text: say(o.pre) }) : '', s, o.post ? tr('model.gdt.describe.after', { text: say(o.post) }) : ''].filter(Boolean).join(' ');
+  return [a.above ? tr('model.gdt.describe.above', { text: say(a.above) }) : '',
+    around(a, (a.dia ? tr('model.gdt.describe.tol_dia', { label, tol }) : tr('model.gdt.describe.tol', { label, tol })) + m(a.mod)),
+    ...a.datums.map((d) => around(d, d.letter + m(d.mod))),
+    a.below ? tr('model.gdt.describe.below', { text: say(a.below) }) : ''].filter(Boolean).join(' | ');
 }
 
 // ---------------------------------------------------------------- geometry
@@ -235,6 +322,68 @@ function modSymbol(letter, c, segs) {
 }
 const MOD_W = 1.05 * DRAW.h;
 
+// ---- MW.78: symbols written in a frame's text. Each is drawn from lines to these ratios of the lettering height h; not traced
+// from a standard figure. A letter in a symbol is drawn as strokes (GLYPH, on a -1..1 square), never as font text.
+const GLYPH = {
+  P: [[[-0.6, -1], [-0.6, 1], [0.4, 1], [0.7, 0.7], [0.7, 0.3], [0.4, 0], [-0.6, 0]]],
+  F: [[[-0.6, -1], [-0.6, 1], [0.7, 1]], [[-0.6, 0], [0.4, 0]]],
+  T: [[[-0.7, 1], [0.7, 1]], [[0, 1], [0, -1]]],
+  U: [[[-0.6, 1], [-0.6, -0.5], [-0.3, -1], [0.3, -1], [0.6, -0.5], [0.6, 1]]],
+  C: [[[0.7, 0.6], [0.4, 1], [-0.4, 1], [-0.7, 0.6], [-0.7, -0.6], [-0.4, -1], [0.4, -1], [0.7, -0.6]]],
+  S: [[[0.6, 0.6], [0.3, 1], [-0.3, 1], [-0.6, 0.6], [-0.6, 0.3], [-0.3, 0], [0.3, 0], [0.6, -0.3], [0.6, -0.6], [0.3, -1], [-0.3, -1], [-0.6, -0.6]]],
+};
+function glyph(ch, cx, cy, u, segs) { for (const pl of GLYPH[ch]) poly(pl.map(([x, y]) => [cx + x * u, cy + y * u]), segs); }
+const SYMBOL_W = { dia: DIA_W, sdia: 1.5 * DRAW.h, square: 1.0 * DRAW.h, proj: MOD_W, free: MOD_W, tangent: MOD_W, unequal: MOD_W, stat: 1.9 * DRAW.h, cont: 1.9 * DRAW.h, between: 1.6 * DRAW.h };
+/** One symbol centred at c, in a cell SYMBOL_W[name] wide. */
+function richSymbol(name, c, segs, fills) {
+  const h = DRAW.h, [x, y] = c;
+  const circled = (ch) => { const r = 0.48 * h; poly(circlePts(c, r, 32), segs); glyph(ch, x, y, r * 0.5, segs); };
+  const L2 = (a, b) => segs.push([a[0], a[1], b[0], b[1]]);
+  switch (name) {
+    case 'dia': diaSymbol(c, segs); break;
+    case 'sdia': {   // an S drawn as strokes, then the diameter symbol
+      glyph('S', x - 0.5 * h, y, 0.3 * h, segs);
+      diaSymbol([x + 0.35 * h, y], segs);
+      break;
+    }
+    case 'square': { const r = 0.34 * h; poly([[x - r, y - r], [x + r, y - r], [x + r, y + r], [x - r, y + r], [x - r, y - r]], segs); break; }
+    case 'proj': circled('P'); break;
+    case 'free': circled('F'); break;
+    case 'tangent': circled('T'); break;
+    case 'unequal': circled('U'); break;
+    case 'stat': case 'cont': {   // two letters in a box with the ends rounded off by cut corners
+      const hw = 0.85 * h, hh = 0.5 * h, k = 0.25 * h;
+      poly([[x - hw + k, y - hh], [x + hw - k, y - hh], [x + hw, y - hh + k], [x + hw, y + hh - k], [x + hw - k, y + hh], [x - hw + k, y + hh], [x - hw, y + hh - k], [x - hw, y - hh + k], [x - hw + k, y - hh]], segs);
+      const [p, q] = name === 'stat' ? ['S', 'T'] : ['C', 'F'];
+      glyph(p, x - 0.33 * h, y, 0.26 * h, segs); glyph(q, x + 0.33 * h, y, 0.26 * h, segs);
+      break;
+    }
+    case 'between': {   // a line with an arrowhead at each end
+      const hw = 0.7 * h, k = 0.45 * h, w = 0.16 * h;
+      L2([x - hw, y], [x + hw, y]);
+      fills.push({ pts: [[x - hw, y], [x - hw + k, y + w], [x - hw + k, y - w]] }, { pts: [[x + hw, y], [x + hw - k, y + w], [x + hw - k, y - w]] });
+      break;
+    }
+    default: throw new Error('Unknown symbol ' + name);   // i18n-ignore: developer error (validate() refuses unknown symbols first)
+  }
+}
+/** Width of text that may hold symbol codes, at lettering height `size`. */
+function richW(s, size = DRAW.h) {
+  const toks = richTokens(s);
+  if (toks.error) return textW(String(s ?? ''), size);
+  return toks.reduce((w, t) => w + (t.sym ? SYMBOL_W[t.sym] * size / DRAW.h : textW(t.text, size)), 0);
+}
+/** Lay the runs of `s` from x along the row centred at yc: text runs go to `texts`, symbols to `segs` and `fills`. Returns the end x. */
+function richPut(s, x, yc, segs, fills, texts) {
+  const h = DRAW.h, toks = richTokens(s);
+  if (toks.error) return x;
+  for (const t of toks) {
+    if (t.sym) { richSymbol(t.sym, [x + SYMBOL_W[t.sym] / 2, yc], segs, fills); x += SYMBOL_W[t.sym]; }
+    else { texts.push({ x, y: yc - 0.35 * h, size: h, text: t.text, anchor: 'start' }); x += textW(t.text, h); }
+  }
+  return x;
+}
+
 function boxOf(strokes, fills, texts) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const add = (x, y) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); };
@@ -275,28 +424,38 @@ export function annotationGeometry(a, anchor) {
     x += H;
     // [dia tol mod]
     const tolText = num(a.tol);
-    let w = pad + (a.dia ? DIA_W : 0) + textW(tolText, h) + (a.mod ? 0.6 + MOD_W : 0) + pad;
+    const preW = a.pre ? richW(a.pre) + 0.6 : 0, postW = a.post ? richW(a.post) : 0;   // MW.78: the cell widens to its text
+    let w = pad + preW + (a.dia ? DIA_W : 0) + textW(tolText, h) + (a.mod ? 0.6 + MOD_W : 0) + (a.post ? 0.6 + postW : 0) + pad;
     w = Math.max(w, H);
     let cx = x + pad;
+    if (a.pre) cx = richPut(a.pre, cx, P[1], frame.segs, fills, texts) + 0.6;
     if (a.dia) { diaSymbol([cx + DIA_W / 2, P[1]], frame.segs); cx += DIA_W; }
     texts.push({ x: cx, y: ty, size: h, text: tolText, anchor: 'start' });
     cx += textW(tolText, h);
-    if (a.mod) modSymbol(a.mod, [cx + 0.6 + MOD_W / 2, P[1]], frame.segs);
+    if (a.mod) { modSymbol(a.mod, [cx + 0.6 + MOD_W / 2, P[1]], frame.segs); cx += 0.6 + MOD_W; }
+    if (a.post) richPut(a.post, cx + 0.6, P[1], frame.segs, fills, texts);
     parts.push({ kind: 'tol', box: [x, y0, x + w, y1] });
     x += w;
     // [datum mod] …
     for (const d of a.datums) {
-      const dw = Math.max(H, pad + textW(d.letter, h) + (d.mod ? 0.6 + MOD_W : 0) + pad);
-      const inner = textW(d.letter, h) + (d.mod ? 0.6 + MOD_W : 0);
-      const sx = x + (dw - inner) / 2;
+      const dpre = d.pre ? richW(d.pre) + 0.6 : 0, dpost = d.post ? richW(d.post) : 0;   // MW.78
+      const inner = dpre + textW(d.letter, h) + (d.mod ? 0.6 + MOD_W : 0) + (d.post ? 0.6 + dpost : 0);
+      const dw = Math.max(H, pad + inner + pad);
+      let sx = x + (dw - inner) / 2;
+      if (d.pre) sx = richPut(d.pre, sx, P[1], frame.segs, fills, texts) + 0.6;
       texts.push({ x: sx, y: ty, size: h, text: d.letter, anchor: 'start' });
-      if (d.mod) modSymbol(d.mod, [sx + textW(d.letter, h) + 0.6 + MOD_W / 2, P[1]], frame.segs);
+      sx += textW(d.letter, h);
+      if (d.mod) { modSymbol(d.mod, [sx + 0.6 + MOD_W / 2, P[1]], frame.segs); sx += 0.6 + MOD_W; }
+      if (d.post) richPut(d.post, sx + 0.6, P[1], frame.segs, fills, texts);
       parts.push({ kind: 'datum', letter: d.letter, box: [x, y0, x + dw, y1] });
       x += dw;
     }
     rect(P[0], y0, x, y1, frame.segs);
     for (const p of parts.slice(1)) frame.segs.push([p.box[0], y0, p.box[0], y1]);
     const fb = [P[0], y0, x, y1];
+    // MW.78: a line above and one below, left-aligned to the frame at the same lettering height; both are inside out.box
+    if (a.above) richPut(a.above, P[0], y1 + 1.2 + 0.25 * h + 0.35 * h, frame.segs, fills, texts);
+    if (a.below) richPut(a.below, P[0], y0 - 1.5 - 0.75 * h + 0.35 * h, frame.segs, fills, texts);
     if (!inside(fb, anchor)) leaderTo(nearestOnBox(fb, anchor));
     out.parts = parts;
     out.frameBox = fb;
@@ -327,13 +486,60 @@ export function annotationGeometry(a, anchor) {
     frame.segs.push([tip[0], tip[1], sTop[0], sTop[1]], [tip[0], tip[1], lTop[0], lTop[1]]);
     if (a.process === 'removal') frame.segs.push([sTop[0], sTop[1], tip[0] + H1 * k, tip[1] + H1]);
     if (a.process === 'noRemoval') { const rc = H1 / 3; poly(circlePts([tip[0], tip[1] + 2 * rc], rc, 32), frame.segs); out.circle = { c: [tip[0], tip[1] + 2 * rc], r: rc }; }
-    const raText = 'Ra ' + num(a.ra);
+    const raText = (a.param || 'Ra') + ' ' + num(a.ra);   // ORS4.13: Rz, lay, machining allowance
     const ext = Math.max(textW(raText, h), a.note ? textW(a.note, 2.5) : 0) + 2;
+    if (a.allowance) texts.push({ x: sTop[0] - 1, y: tip[1] + 0.2, size: 2.5, text: num(a.allowance), anchor: 'end' });
+    if (a.lay) {
+      const x = tip[0] + H1 * k + 3, y = tip[1] + 0.4, g = frame.segs;
+      if (a.lay === 'parallel') g.push([x, y + 0.8, x + 3, y + 0.8], [x, y + 2.2, x + 3, y + 2.2]);
+      else if (a.lay === 'square') g.push([x, y, x + 3, y], [x + 1.5, y, x + 1.5, y + 3]);
+      else if (a.lay === 'cross') g.push([x, y, x + 3, y + 3], [x, y + 3, x + 3, y]);
+      else texts.push({ x, y, size: h, text: { multi: 'M', circular: 'C', radial: 'R' }[a.lay], anchor: 'start' });
+    }
     frame.segs.push([lTop[0], lTop[1], lTop[0] + ext, lTop[1]]);
     texts.push({ x: lTop[0] + 1, y: lTop[1] - 1 - 0.75 * h, size: h, text: raText, anchor: 'start' });
     if (a.note) texts.push({ x: lTop[0] + 1, y: lTop[1] + 1, size: 2.5, text: a.note, anchor: 'start' });
     if (Math.hypot(a.off[0], a.off[1]) > 1e-9) leaderTo(tip);
-  } else throw new Error(tr('model.gdt.unknown_kind'));
+  } else if (a.kind === 'weld') weldGeometry(a, anchor, P, frame, fills, texts, leaderTo);   // ORS4.13
+  else throw new Error(tr('model.gdt.unknown_kind'));
   out.box = boxOf(out.strokes, fills, texts);
   return out;
+}
+
+/**
+ * ORS4.13: a welding symbol: the arrow to the joint, the reference line, and one symbol on each side that is used (the
+ * arrow side below the line, the other side above it), size to the left and length to the right, the all-around circle,
+ * the field-weld flag and the tail with a note. Drawn the way these symbols are commonly drawn; not checked against the
+ * text of ISO 2553 or AWS A2.4.
+ */
+function weldGeometry(a, anchor, P, frame, fills, texts, leaderTo) {
+  const g = frame.segs, dir = a.off[0] < 0 ? -1 : 1, h = 3;
+  const widthOf = (v) => (v ? textW(v.size, h) + textW(v.length, h) + 10 : 0);
+  const L = Math.max(24, widthOf(a.arrow), widthOf(a.other)) + (a.field ? 4 : 0);
+  const end = P[0] + dir * L, left = Math.min(P[0], end), y = P[1];
+  g.push([P[0], y, end, y]);
+  const lead = Math.max(textW(a.arrow?.size || '', h), textW(a.other?.size || '', h));
+  const sx = left + 4 + (a.field ? 2 : 0) + lead + (L - 8 - lead - Math.max(textW(a.arrow?.length || '', h), textW(a.other?.length || '', h)) - 4) / 2;
+  const sym = (v, s) => {   // s: -1 below the line (arrow side), 1 above (other side)
+    if (!v) return;
+    const at = (x, d) => [sx + x, y + s * d];
+    const line = (...pts) => { for (let i = 0; i + 1 < pts.length; i++) g.push([pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]]); };
+    if (v.type === 'fillet') line(at(0, 0), at(0, 4), at(4, 0));
+    else if (v.type === 'square') { line(at(0.8, 0), at(0.8, 4)); line(at(3, 0), at(3, 4)); }
+    else if (v.type === 'v') line(at(0, 4), at(2, 0), at(4, 4));
+    else if (v.type === 'bevel') { line(at(0.8, 0), at(0.8, 4)); line(at(0.8, 0), at(4, 4)); }
+    else if (v.type === 'plug') line(at(0, 0), at(0, 3), at(4, 3), at(4, 0));
+    else poly(circlePts(at(2, 2.1), 2.1, 24), g);
+    const ty = s < 0 ? y - 3.6 : y + 0.9;
+    if (v.size) texts.push({ x: sx - 1, y: ty, size: h, text: v.size, anchor: 'end' });
+    if (v.length) texts.push({ x: sx + 5.2, y: ty, size: h, text: v.length, anchor: 'start' });
+  };
+  sym(a.arrow, -1); sym(a.other, 1);
+  if (a.around) poly(circlePts(P, 1.5, 24), g);
+  if (a.field) { g.push([P[0], y, P[0], y + 8]); fills.push({ pts: [[P[0], y + 8], [P[0] + dir * 4, y + 6.7], [P[0], y + 5.4]] }); }
+  if (a.tail) {
+    g.push([end, y, end + dir * 3, y + 3], [end, y, end + dir * 3, y - 3]);
+    texts.push({ x: end + dir * 4, y: y - 1.1, size: h, text: a.tail, anchor: dir > 0 ? 'start' : 'end' });
+  }
+  if (Math.hypot(a.off[0], a.off[1]) > 1e-9) leaderTo(P);
 }

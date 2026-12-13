@@ -29,6 +29,7 @@
  */
 import { ids, val, lengthUnitMm, productTriangles } from './ifc-util.js';
 import { ModelWriter } from './model-write.js';
+import { dot3 as dot, sub3 as sub } from './geom-vec.js';   // shared helpers (0.11 PERF.74)
 
 export const DEFAULTS = Object.freeze({ T: 0.7, glazedShare: 0.75, M: 1, refl: Object.freeze({ floor: 0.2, wall: 0.5, ceiling: 0.7 }) });
 export const GLASS_R = 0.1;
@@ -52,11 +53,14 @@ export function sectionTheta(origin, n, tris) {
   const up = [0, 0, 1], s = [n[1], -n[0], 0];   // the section plane holds n and up; s is square to it
   const [ox, oy, oz] = origin;
   const blocked = [];
+  const s0 = s[0], s1 = s[1];
   for (let i = 0; i + 8 < tris.length; i += 9) {
-    // signed distance of each corner from the plane, and where it lies in the section (u outward, v up)
+    // signed distance of each corner from the plane, and where it lies in the section (u outward, v up). FX.1111: the side test is done on plain
+    // numbers first, so the triangles the plane does not cut (nearly all of them) cost no arrays: the same answer, about five times quicker
+    const d0 = (tris[i] - ox) * s0 + (tris[i + 1] - oy) * s1, d1 = (tris[i + 3] - ox) * s0 + (tris[i + 4] - oy) * s1, d2 = (tris[i + 6] - ox) * s0 + (tris[i + 7] - oy) * s1;
+    if ((d0 > EPS && d1 > EPS && d2 > EPS) || (d0 < -EPS && d1 < -EPS && d2 < -EPS)) continue;
     const P = [[tris[i], tris[i + 1], tris[i + 2]], [tris[i + 3], tris[i + 4], tris[i + 5]], [tris[i + 6], tris[i + 7], tris[i + 8]]];
-    const d = P.map((p) => (p[0] - ox) * s[0] + (p[1] - oy) * s[1]);
-    if ((d[0] > EPS && d[1] > EPS && d[2] > EPS) || (d[0] < -EPS && d[1] < -EPS && d[2] < -EPS)) continue;
+    const d = [d0, d1, d2];
     const uv = (p) => [(p[0] - ox) * n[0] + (p[1] - oy) * n[1], p[2] - oz];
     const uvs = P.map(uv);
     if (uvs[0][0] <= EPS && uvs[1][0] <= EPS && uvs[2][0] <= EPS) continue;   // all behind the window
@@ -125,7 +129,6 @@ function triArea(tr, i) {
 }
 /** Closest point of a triangle to p (Ericson, Real-Time Collision Detection 5.1.5). */
 function closestOnTri(p, a, b, c) {
-  const sub = (x, y) => [x[0] - y[0], x[1] - y[1], x[2] - y[2]], dot = (x, y) => x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
   const add = (x, y, t) => [x[0] + y[0] * t, x[1] + y[1] * t, x[2] + y[2] * t];
   const ab = sub(b, a), ac = sub(c, a), ap = sub(p, a);
   const d1 = dot(ab, ap), d2 = dot(ac, ap);
@@ -206,7 +209,7 @@ export function gatherRooms(W, api, mid, { onProgress = null, keep = false } = {
     const c = [(p.box.lo[0] + p.box.hi[0]) / 2, (p.box.lo[1] + p.box.hi[1]) / 2, (p.box.lo[2] + p.box.hi[2]) / 2];
     const ext = [p.box.hi[0] - p.box.lo[0], p.box.hi[1] - p.box.lo[1], p.box.hi[2] - p.box.lo[2]];
     const base = { id: wid, guid: val(l.GlobalId), name: String(val(l.Name) ?? ''), tag: String(val(l.Tag) ?? '') };
-    if (ext[2] <= Math.min(ext[0], ext[1])) { roof.push(base); continue; }   // thin in Z: a roof window (the formula's θ is for upright glass)
+    if (ext[2] <= Math.min(ext[0], ext[1]) || String(val(l.PredefinedType) || '') === 'SKYLIGHT') { roof.push(base); continue; }   // a skylight, or thin in Z: a roof window (the formula's θ is for upright glass)
     // the way the window faces: its thinnest width across, level (any wall angle)
     const face = facing(p.tr);
     // its room: the nearest space within NEAR that lies square behind or in front of it (a room beside it at a corner is not)
@@ -288,7 +291,7 @@ export function daylight(g, inputs = {}) {
   });
 }
 
-const cell = (v) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+const cell = (v) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\r\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
 export function daylightCsv(rooms, { head, storeyName = () => '', inputs = {}, bandName = (b) => b } = {}) {
   const H = head || { room: 'Room', storey: 'Level', A: 'Inside surfaces (m²)', floor: 'Floor (m²)', R: 'Mean reflectance', windows: 'Windows', glazed: 'Glazed area (m²)', theta: 'Sky angle θ (°)', adf: 'Average daylight factor (%)', band: 'Guidance band', inputs: 'Inputs' };   // i18n-ignore: the page passes `head` in the person's language
   const rows = [[H.room, H.storey, H.A, H.floor, H.R, H.windows, H.glazed, H.theta, H.adf, H.band]];

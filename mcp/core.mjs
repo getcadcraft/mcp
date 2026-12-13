@@ -6,13 +6,24 @@
  * DOM-free, no imports. JSON-RPC 2.0; MCP methods + the JSON control channel's (§6.1).
  *
  *   const d = createDispatcher({ server: {name, title, version}, instructions, allowed: () => ['read'], info: () => ({…}),
- *                                log: (entry) => …, now: () => Date.now(), listChanged: true });
+ *                                log: (entry) => …, now: () => Date.now(), listChanged: true,
+ *                                outgoing: (value, { tool, group, client }) => ({ value, sent }), incoming: (args) => args });
+ *   (outgoing: the model-data-only filter every result passes before it leaves, BK.145; `sent` is kept on the log entry; incoming: its other
+ *   half, which puts back in the arguments what outgoing replaced in a path)
  *   (listChanged false: a transport that cannot push notifications, e.g. Streamable HTTP without a GET stream)
  *   d.tool({ name, group, title, description, inputSchema, run: async (args, ctx) => result });   → unregister()
  *   await d.handle(message, session)   → a JSON-RPC response, or null for a notification
  *   await d.call(name, args, session)  → an MCP CallToolResult (permissions, schema, log)
  *   d.list()                           → the tool definitions the permissions allow
- *   d.onNotify(fn)                     → fn(notification) for notifications/tools/list_changed (call d.changed())
+ *   d.onNotify(fn)                     → fn(notification, session) for notifications/tools/list_changed (call d.changed()) and notifications/progress (AC.24)
+ *
+ * AC.24 progress and cancel: a tool's run(args, ctx) gets ctx.signal (an AbortSignal: it aborts when the client sends notifications/cancelled for the
+ * request, its reason is a ToolError, so ctx.signal.throwIfAborted() ends the tool) and ctx.progress(done, total, message) (sends notifications/progress
+ * to d.onNotify listeners when the request carried params._meta.progressToken; a no-op otherwise; at most ten a second, always the last one). A request
+ * that was cancelled is not answered (the protocol: the sender no longer waits); a read tool that does not look at the signal is let go at once, an
+ * edit, save or export tool is waited for (it must not be left half done in the background).
+ * Tools may declare `kind: 'check'` (it checks or validates, changes nothing) and `after: ['tool_name', …]` (run these next); both are listed in
+ * the definition's _meta['com.getcadcraft/tool'] with the group, for the hub's capabilities tool.
  *
  * AI-CONNECT-SPEC.md (0.8 AC.15): dual-era — a request carrying io.modelcontextprotocol/protocolVersion in params._meta is served
  * statelessly (MCP 2026-07-28), `initialize` still selects the legacy behaviour; `server/discover`; tools may declare `preview`
@@ -34,7 +45,7 @@ const META_V = 'io.modelcontextprotocol/protocolVersion', META_C = 'io.modelcont
 const RAW = '__ccToolResult';
 
 /** The hub's app keys and tool names (AI-CONNECT-SPEC § 1.1): publicName('cadcraft', 'command_run') → 'cad_command_run'; a name that already starts with the key stays. */
-export const APP_KEYS = { cadcraft: 'cad', bimcraft: 'bim', modelcraft: 'model', markupcraft: 'markup', takeoffcraft: 'takeoff', civilcraft: 'civil', detailcraft: 'detail', partcraft: 'part' };
+export const APP_KEYS = { cadcraft: 'cad', bimcraft: 'bim', modelcraft: 'model', markupcraft: 'markup', takeoffcraft: 'takeoff', civilcraft: 'civil', detailcraft: 'detail', partcraft: 'part', supercadcraft: 'super' };
 export function publicName(app, local) {
   const k = APP_KEYS[app];
   if (!k) throw new Error('Unknown app: ' + app);
@@ -43,7 +54,7 @@ export function publicName(app, local) {
 
 /** A failure the assistant can act on (AI-CONNECT-SPEC § 2.5): code from ERROR_CODES, one plain sentence, 1–3 things to try. */
 export class ToolError extends Error {
-  constructor(code, message, extra = {}) { super(message); this.name = 'ToolError'; this.code = ERROR_CODES.includes(code) ? code : 'failed'; this.next = extra.next || []; this.retry = extra.retry || (this.code === 'busy' ? 'later' : 'never'); if (extra.group) this.group = extra.group; if (extra.refused) this.refused = true; }
+  constructor(code, message, extra = {}) { super(message); this.name = 'ToolError'; this.code = ERROR_CODES.includes(code) ? code : 'failed'; this.next = extra.next || []; this.retry = extra.retry || (this.code === 'busy' ? 'later' : 'never'); if (extra.group) this.group = extra.group; if (extra.refused) this.refused = true; if (extra.elements) this.elements = extra.elements; }
 }
 
 /** A tool result with its own content list (images) and optional structured data. */
@@ -153,6 +164,8 @@ export function createDispatcher(opts = {}) {
   const tools = new Map();
   const notifiers = new Set();
   const methods = new Map();
+  const inflight = new Map();   // AC.24: 'session|request id' → { ac, cancelled } for the tools/call requests running now
+  const flightKey = (session, id) => String(session && session.id !== undefined ? session.id : '') + '|' + JSON.stringify(id);
   const seen = new Set();   // client names already announced through onEvent('connect') for stateless requests
   const allowed = (session) => { const a = opts.allowed ? opts.allowed(session) : ['read']; return new Set(Array.isArray(a) || a instanceof Set ? a : []); };
 
@@ -160,7 +173,9 @@ export function createDispatcher(opts = {}) {
     if (!t || !/^[a-z][a-z0-9_]{0,63}$/.test(t.name)) throw new Error('A tool name is lower case letters, digits and _: ' + (t && t.name));
     if (!TOOL_GROUPS.includes(t.group)) throw new Error('Tool ' + t.name + ': group must be one of ' + TOOL_GROUPS.join(', '));
     if (typeof t.run !== 'function') throw new Error('Tool ' + t.name + ' has no run().');
-    return { name: t.name, title: t.title || t.name, description: t.description || '', group: t.group, inputSchema: t.inputSchema || { type: 'object', properties: {}, additionalProperties: false }, run: t.run, outputSchema: t.outputSchema, preview: t.preview, previewTarget: t.previewTarget, rollbackPreview: !!t.rollbackPreview, dryRun: !!t.dryRun, untrusted: !!t.untrusted };
+    if (t.kind !== undefined && !/^[a-z][a-z-]{0,30}$/.test(String(t.kind))) throw new Error('Tool ' + t.name + ': kind is a short lower case word, e.g. check.');
+    if (t.after !== undefined && !(Array.isArray(t.after) && t.after.length <= 8 && t.after.every((n) => typeof n === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(n)))) throw new Error('Tool ' + t.name + ': after is a list of up to 8 tool names.');
+    return { name: t.name, title: t.title || t.name, description: t.description || '', group: t.group, ...(t.kind ? { kind: String(t.kind) } : {}), ...(t.after ? { after: t.after.slice() } : {}), inputSchema: t.inputSchema || { type: 'object', properties: {}, additionalProperties: false }, run: t.run, outputSchema: t.outputSchema, preview: t.preview, previewTarget: t.previewTarget, rollbackPreview: !!t.rollbackPreview, dryRun: !!t.dryRun, untrusted: !!t.untrusted };
   };
   /** The schema clients see: non-read tools that can preview also take `preview` (AI-CONNECT-SPEC § 2.3); one that cannot does not list it (ai_PART_3). */
   const ownPreview = (t) => !!(t.inputSchema && t.inputSchema.properties && t.inputSchema.properties.preview);   // a tool with its own `preview` argument keeps it (nothing is stripped)
@@ -177,7 +192,7 @@ export function createDispatcher(opts = {}) {
   /** Preview kinds the dispatcher can answer for a tool (the contract checker and the tests ask). */
   const canPreview = (t) => t.group === 'read' ? false : !!(t.preview || ownPreview(t) || (t.rollbackPreview && rollbackOn()) || t.dryRun || t.previewTarget || t.group === 'save' || t.group === 'export');
   const has = (a, g) => a.has(g) || (g === 'edit' && a.has('suggest'));
-  const definition = (t) => ({ name: t.name, title: t.title, description: t.description + ' (Permission: ' + t.group + '.)', inputSchema: schemaOf(t), annotations: { title: t.title, ...groupHints(t.group) }, ...(t.outputSchema ? { outputSchema: t.outputSchema } : {}) });
+  const definition = (t) => ({ name: t.name, title: t.title, description: t.description + ' (Permission: ' + t.group + '.)', inputSchema: schemaOf(t), annotations: { title: t.title, ...groupHints(t.group) }, _meta: { 'com.getcadcraft/tool': { group: t.group, ...(t.kind ? { kind: t.kind } : {}), ...(t.after ? { after: t.after } : {}) } }, ...(t.outputSchema ? { outputSchema: t.outputSchema } : {}) });
 
   const d = {
     server,
@@ -187,7 +202,9 @@ export function createDispatcher(opts = {}) {
     all: () => [...tools.values()],
     list() { const a = allowed(); return [...tools.values()].filter((t) => has(a, t.group)).sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0)).map(definition); },
     onNotify(fn) { notifiers.add(fn); return () => notifiers.delete(fn); },
-    changed() { for (const fn of notifiers) { try { fn({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }); } catch { /* a transport */ } } },
+    changed() { d.notify({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }); },
+    /** Hand a notification to every listener (d.onNotify) with the session it belongs to, when there is one (progress). */
+    notify(note, session) { for (const fn of notifiers) { try { fn(note, session); } catch { /* a transport */ } } },
     /** Add capabilities a module serves (mountPacks: prompts and resources); `tools` is always ours. */
     addCapabilities(c) { if (c && typeof c === 'object') for (const [k, v] of Object.entries(c)) if (k !== 'tools') addedCaps[k] = v; },
     method(name, fn) { methods.set(name, fn); return () => methods.delete(name); },
@@ -198,24 +215,33 @@ export function createDispatcher(opts = {}) {
     apply(name, args, session = {}) { return d.call(name, args, { ...session, apply: true }); },
 
     /** Run a tool: permission, schema, the tool, the log. Always resolves to a CallToolResult. */
-    async call(name, args, session = {}) {
+    async call(name, args, session = {}, extra = {}) {
       const t0 = now();
       const t = tools.get(name);
       const client = (session.client && session.client.name) || session.clientName || null;
       const entry = { time: new Date(t0).toISOString(), client, tool: String(name), group: t ? t.group : null, args: logArgs(args || {}), outcome: 'ok', undo: null, ms: 0 };
       const finish = (res, outcome, message) => { entry.outcome = outcome; entry.ms = now() - t0; if (message) entry.message = String(message).slice(0, 300); d.log(entry); return res; };
+      // Model data only (opts.outgoing, assets/js/ai-model-only.js modelOnly): what a tool returns passes this filter before it leaves; the log keeps
+      // its short record (size, field names, what was held back), never the result. A filter that fails sends nothing rather than everything.
+      const leaving = (v, record = true) => {
+        if (!opts.outgoing) return v;
+        try { const o = opts.outgoing(v, { tool: String(name), group: t ? t.group : null, client }); if (record && o && o.sent) entry.sent = o.sent; return o && 'value' in o ? o.value : v; }
+        catch { return typeof v === 'string' ? '' : { held: 'This result could not be checked for personal data, so it was not sent.' }; }
+      };
       const fail = (msg, outcome = 'error', code = 'failed', extra = {}) => {
-        const error = { code: ERROR_CODES.includes(code) ? code : 'failed', message: String(msg), next: extra.next || [], retry: extra.retry || (code === 'busy' ? 'later' : 'never'), ...(extra.group ? { group: extra.group } : {}) };
-        const text = error.message + (error.next.length ? ' Try: ' + error.next.join(' ') : '');
+        msg = leaving(String(msg), false);
+        const error = { code: ERROR_CODES.includes(code) ? code : 'failed', message: String(msg), next: extra.next || [], retry: extra.retry || (code === 'busy' ? 'later' : 'never'), ...(extra.group ? { group: extra.group } : {}), ...(Array.isArray(extra.elements) && extra.elements.length ? { elements: extra.elements.slice(0, 10) } : {}) };   // GH.6: the GlobalIds of the elements the failed call was about
+        const text = error.message + (error.next.length ? ' Try: ' + error.next.join(' ') : '') + (error.elements ? ' Elements: ' + error.elements.map((x) => x.guid + (x.found === false ? ' (not in the model)' : ' (' + [x.class, x.name].filter(Boolean).join(' ') + ')')).join(', ') + '.' : '');
         return finish({ content: [{ type: 'text', text }], structuredContent: { isError: true, error }, isError: true }, outcome, msg);
       };
       if (!t) throw new RpcError(-32602, 'Unknown tool: ' + name);
       const al = allowed(session);
       if (session.apply === true && al.size) al.add('edit');   // d.apply(): what Accept does with a suggestion; only host code sets it (a transport never builds the session), and an app that is off (nothing allowed) stays off
-      if (!has(al, t.group)) return fail(t.name + ' needs the ' + t.group + ' permission, which is not allowed. ' + (opts.howToAllow ? opts.howToAllow(t.group) : ''), 'refused', 'permission_needed', { group: t.group, next: ['Ask the person to allow ' + t.group + ' in the Assistants settings.'] });
+      if (!has(al, t.group)) return fail(t.name + ' needs the ' + t.group + ' permission, which is not allowed. ' + (opts.howToAllow ? opts.howToAllow(t.group) : ''), 'refused', 'permission_needed', { group: t.group, next: [opts.allowNext ? opts.allowNext(t.group) : 'Ask the person to allow ' + t.group + ' in the Assistants settings.'] });
       const a = args === undefined || args === null ? {} : args;
       if (typeof a !== 'object' || Array.isArray(a)) return fail('arguments must be an object.', 'refused', 'invalid_argument');
-      const copy = JSON.parse(JSON.stringify(a));
+      let copy = JSON.parse(JSON.stringify(a));
+      if (opts.incoming) { try { copy = opts.incoming(copy, { tool: t.name }) || copy; } catch { /* the arguments as they came */ } }   // model data only: a path given out with "~" for the user's folder comes back whole
       const problems = checkSchema(schemaOf(t), copy);
       if (problems.length) return fail('Invalid arguments: ' + problems.slice(0, 8).join(' '), 'refused', 'invalid_argument', { next: ['Read this tool\'s inputSchema and call it again with the fields it lists.'] });
       const preview = copy.preview === true && !ownPreview(t);
@@ -223,18 +249,32 @@ export function createDispatcher(opts = {}) {
       if (preview) entry.preview = true;
       const wrapResult = (r) => {
         if (r && r[RAW]) {
-          const res = { content: r.content || [] };
-          if (r.structured !== undefined) res.structuredContent = r.structured;
+          const res = { content: (r.content || []).map((b) => (b && b.type === 'text' && typeof b.text === 'string' ? { ...b, text: leaving(b.text, false) } : b)) };
+          if (r.structured !== undefined) res.structuredContent = leaving(r.structured);
           if (r.structured && r.structured.undo) entry.undo = r.structured.undo;
           return res;
         }
-        const structured = r === undefined || r === null ? { ok: true } : typeof r === 'object' && !Array.isArray(r) ? r : { result: r };
+        const structured = leaving(r === undefined || r === null ? { ok: true } : typeof r === 'object' && !Array.isArray(r) ? r : { result: r });
         if (structured.undo) entry.undo = structured.undo;
         const text = JSON.stringify(structured, null, 1);
         return { structured, text, res: { content: [{ type: 'text', text }], structuredContent: structured } };
       };
       try {
-        const ctx = { group: t.group, client, session, tool: t.name, log: entry, preview, suggest: false, args: copy };
+        const signal = extra.signal || new AbortController().signal;
+        let lastAt = -Infinity, lastDone = -Infinity;
+        /** AC.24: tell the client how far a long call is (notifications/progress, only when its request had a progressToken). Returns true when it was sent. */
+        const progress = (done, total, message) => {
+          if (extra.progressToken === undefined || extra.progressToken === null || signal.aborted) return false;
+          done = Number(done);
+          if (!Number.isFinite(done) || done <= lastDone) return false;   // the protocol: progress only goes up
+          const tot = Number.isFinite(Number(total)) && Number(total) > 0 ? Number(total) : undefined;
+          const t1 = now();
+          if (t1 - lastAt < 100 && !(tot !== undefined && done >= tot)) return false;   // at most ten a second; the last one always goes
+          lastAt = t1; lastDone = done;
+          d.notify({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: extra.progressToken, progress: done, ...(tot !== undefined ? { total: tot } : {}), ...(message ? { message: String(message).slice(0, 200) } : {}) } }, session);
+          return true;
+        };
+        const ctx = { group: t.group, client, session, tool: t.name, log: entry, preview, suggest: false, args: copy, signal, progress };
         let r;
         if (preview) {
           // AI-CONNECT-SPEC § 2.3: native → rollback → validate; nothing is changed
@@ -259,6 +299,12 @@ export function createDispatcher(opts = {}) {
           const cs = await opts.suggest(t, copy, { ...ctx, would });
           r = { suggested: true, applied: false, changeSet: cs && cs.id !== undefined ? cs.id : cs, ...(would !== undefined ? { would } : {}), notes: ['Nothing changed yet: the person accepts or rejects this suggestion in the app.'] };
           entry.outcome = 'suggested';
+        } else if (t.group === 'read' && extra.signal) {
+          // a read tool that never looks at the signal is let go at once; its result, if it ever comes, is dropped
+          const gone = new Promise((_, no) => { const f = () => no(extra.signal.reason || new ToolError('failed', 'The call was canceled.')); if (extra.signal.aborted) f(); else extra.signal.addEventListener('abort', f, { once: true }); });
+          const running = Promise.resolve(t.run(copy, ctx));
+          running.catch(() => {});
+          r = await Promise.race([running, gone]);
         } else r = await t.run(copy, ctx);
         const w = wrapResult(r);
         if (w.res === undefined) return finish(w, 'ok');   // an image result (toolResult)
@@ -269,8 +315,9 @@ export function createDispatcher(opts = {}) {
         if (structured.error && structured.isError) { res.isError = true; return finish(res, 'error', structured.error.message || structured.error); }
         return finish(res, entry.outcome === 'suggested' ? 'suggested' : 'ok');
       } catch (err) {
-        if (err instanceof ToolError || (err && err.name === 'ToolError')) return fail(err.message, err.refused ? 'refused' : 'error', err.code, { next: err.next, retry: err.retry, group: err.group });
-        return fail(err && err.message ? err.message : String(err), err && err.refused ? 'refused' : 'error', 'failed');
+        if (extra.signal && extra.signal.aborted) return fail('The call was canceled.', 'error', 'failed');
+        if (err instanceof ToolError || (err && err.name === 'ToolError')) return fail(err.message, err.refused ? 'refused' : 'error', err.code, { next: err.next, retry: err.retry, group: err.group, elements: err.elements });
+        return fail(err && err.message ? err.message : String(err), err && err.refused ? 'refused' : 'error', 'failed', { elements: err && err.elements });
       }
     },
 
@@ -315,13 +362,25 @@ export function createDispatcher(opts = {}) {
             return reply({ protocolVersion: v, capabilities: { tools: { listChanged: opts.listChanged !== false }, logging: {}, ...extraCaps() }, serverInfo: { name: server.name, title: server.title, version: server.version }, ...(opts.instructions ? { instructions: typeof opts.instructions === 'function' ? opts.instructions() : opts.instructions } : {}) });
           }
           case 'notifications/initialized': session.ready = true; return null;
-          case 'notifications/cancelled': case 'notifications/progress': case 'notifications/roots/list_changed': return null;
+          case 'notifications/cancelled': {   // AC.24: the client no longer waits for that request: stop it; unknown or finished ones are ignored
+            const hit = p.requestId !== undefined ? inflight.get(flightKey(session, p.requestId)) : null;
+            if (hit && !hit.cancelled) { hit.cancelled = true; hit.ac.abort(new ToolError('failed', 'The call was canceled' + (typeof p.reason === 'string' && p.reason ? ': ' + p.reason.slice(0, 120) : '') + '.')); }
+            return null;
+          }
+          case 'notifications/progress': case 'notifications/roots/list_changed': return null;
           case 'ping': return reply({});
           case 'logging/setLevel': session.logLevel = String(p.level || 'info'); return reply({});
           case 'tools/list': return reply(modern ? { tools: d.list(), ttlMs: 5000, cacheScope: 'private' } : { tools: d.list() });
           case 'tools/call': {
             if (typeof p.name !== 'string') throw new RpcError(-32602, 'tools/call needs a tool name.');
-            return reply(await d.call(p.name, p.arguments, session));
+            const tok = meta && meta.progressToken !== undefined ? meta.progressToken : p._meta && typeof p._meta === 'object' && p._meta.progressToken !== undefined ? p._meta.progressToken : undefined;
+            if (isNote) return reply(await d.call(p.name, p.arguments, session));
+            const rec = { ac: new AbortController(), cancelled: false }, key = flightKey(session, msg.id);
+            inflight.set(key, rec);
+            try {
+              const res = await d.call(p.name, p.arguments, session, { signal: rec.ac.signal, progressToken: typeof tok === 'string' || typeof tok === 'number' ? tok : undefined });
+              return rec.cancelled ? null : reply(res);   // cancelled: no answer (the client stopped waiting)
+            } finally { if (inflight.get(key) === rec) inflight.delete(key); }
           }
           // the JSON control channel (§6.1)
           case 'control.hello':

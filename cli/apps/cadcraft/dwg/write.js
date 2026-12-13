@@ -20,8 +20,10 @@
  * UTF-16; before that ANSI_1252 with \U+XXXX for anything outside it.
  */
 import { msg } from './messages.js';
+import { VERSION_NUM } from './header-vars.js';
 import { encode1252, atLeast, cleanText } from './bits-write.js';
-import { encodeObject, encodeHeader, encodeClasses, CLASSED, julian } from './objects-write.js';
+import { encodeObject, encodeEarly, encodeHeader, encodeClasses, CLASSED, julian } from './objects-write.js';
+import { ObjectStore } from './object-store.js';
 import * as CW from './container-write.js';
 import { layoutR2000, layoutR2004, VERSION_INFO } from './container-write.js';
 import { layoutR2007 } from './r2007-write.js';
@@ -52,7 +54,11 @@ const SYSTEM_LAYERS = /^\*(LayerNameForDynamicConstraint|ADSK_CONSTRAINTS|ADSK_S
 const HARD_OWN_CODE = 3;
 const fin = (...v) => v.every(Number.isFinite);
 const num = (v, d = 0) => (Number.isFinite(v) ? v : d);
-const hexKey = (h) => (h === undefined || h === null ? null : String(typeof h === 'number' ? h.toString(16) : h).toUpperCase().replace(/^0+(?=.)/, ''));
+const hexKey = (h) => {   // same result as String(h in hex).toUpperCase() with leading zeros cut, without the regex for the usual keys (PERF.5)
+  if (h === undefined || h === null) return null;
+  const s = String(typeof h === 'number' ? h.toString(16) : h).toUpperCase();
+  return s.length > 1 && s.charCodeAt(0) === 48 ? s.replace(/^0+(?=.)/, '') : s;
+};
 
 /** Supported model entity types (others are skipped with a note). */
 const DIM_TYPES = { 0: 'DIMENSION_LINEAR', 1: 'DIMENSION_ALIGNED', 2: 'DIMENSION_ANG2LN', 3: 'DIMENSION_DIAMETER', 4: 'DIMENSION_RADIUS', 5: 'DIMENSION_ANG3PT', 6: 'DIMENSION_ORDINATE' };
@@ -100,7 +106,14 @@ export function writeDwg(model = {}, opts = {}) {
     'mlstyle', 'vport']) H[k] = next();
   if (!r2004) { /* the viewport entity table exists only up to R2000 */ }
   const srcMap = new Map();                        // model handle → new handle
-  const mapSrc = (src, h) => { const k = hexKey(src); if (k) { srcMap.set(k, h); report.handles[k] = h.toString(16).toUpperCase(); } };
+  const mapSrc = (src, h) => { const k = hexKey(src); if (k) srcMap.set(k, h); };
+  // report.handles (source handle → written handle, hex) is built from srcMap the first time it is read: a million-key object
+  // made one key at a time was a third of a big drawing's write time (PERF.5)
+  Object.defineProperty(report, 'handles', {
+    enumerable: true, configurable: true,
+    get() { const o = {}; for (const [k, v] of srcMap) o[k] = v.toString(16).toUpperCase(); Object.defineProperty(report, 'handles', { value: o, enumerable: true, writable: true, configurable: true }); return o; },
+    set(v) { Object.defineProperty(report, 'handles', { value: v, enumerable: true, writable: true, configurable: true }); },
+  });
 
   // ---------------------------------------------------------------- names
   const usedNames = new Map();                     // table → Set(UPPER)
@@ -127,8 +140,17 @@ export function writeDwg(model = {}, opts = {}) {
     const name = cleanName('ltype', lt.name, 'Linetype');
     const h = next(); mapSrc(lt.handle, h);
     ltByName.set(up, h); ltByName.set(name.toUpperCase(), h);
+    // a complex linetype's dash carries a shape (flag 4: its number, its shape file's STYLE) or a text (flag 2: the string, its
+    // text style); 1 = its angle is its own, not the line's, 8 = the text is kept upright. The STYLE handles are filled in below,
+    // once the styles are known (`src` holds what the model said: a STYLE handle of the file read, a style name, a shape file)
     ltypes.push({ t: 'LTYPE', h, owner: H.ltypeCtl, name, description: lt.description || '', patternLength: lt.patternLength,
-      elements: (lt.elements || []).map((e) => ({ length: num(e.length), shape: e.shape | 0, offset: e.offset, scale: e.scale, rotation: e.rotation, flags: 0 })) });
+      elements: (lt.elements || []).map((e) => {
+        const fl = e.flags | 0, o = { length: num(e.length), shape: 0, flags: 0 };
+        if (fl & 2) Object.assign(o, { flags: fl & 11, text: String(e.text ?? ''), src: e });
+        else if ((fl & 4) && (e.shape | 0) > 0) Object.assign(o, { flags: fl & 5, shape: e.shape | 0, src: e });
+        if (o.flags) Object.assign(o, { offset: { x: num(e.offset?.x), y: num(e.offset?.y) }, scale: num(e.scale, 1), rotation: num(e.rotation) });
+        return o;
+      }) });
   }
   const ltypeRef = (name) => {
     if (name === undefined || name === null || /^bylayer$/i.test(name)) return { flag: 0 };
@@ -154,10 +176,32 @@ export function writeDwg(model = {}, opts = {}) {
   addStyle((T.styles || []).find((s) => /^standard$/i.test(s.name)) || { name: 'Standard' });
   for (const s of T.styles || []) if (s.name) addStyle(s);
   const styleRef = (name) => styleByName.get(String(name ?? 'Standard').toUpperCase()) || srcMap.get(hexKey(name)) || styleByName.get('STANDARD');
+  // shape files: a STYLE record without a name, flagged as a shape file, whose font is the file (what a linetype's shapes name)
+  const shapeStyles = new Map();   // upper-case file name → handle
+  const shapeStyle = (file, src) => {
+    const f = String(file || 'ltypeshp.shx'), up = f.toUpperCase();
+    if (!shapeStyles.has(up)) {
+      const h = next();
+      shapeStyles.set(up, h);
+      styles.push({ t: 'STYLE', h, owner: H.styleCtl, name: '', height: 0, widthFactor: 1, oblique: 0, generation: 0, lastHeight: num(src?.lastHeight, 0.2), font: f, bigFont: '', vertical: false, shapeFile: true });
+    }
+    if (src) mapSrc(src.handle, shapeStyles.get(up));
+    return shapeStyles.get(up);
+  };
+  for (const s of T.styles || []) if (!s.name && (s.flags & 1) && s.font) shapeStyle(s.font, s);
+  for (const l of ltypes) for (const e of l.elements) {
+    const q = e.src;
+    if (!q) continue;
+    delete e.src;
+    const read = srcMap.get(hexKey(q.style));   // a model that was read names the STYLE record by its handle
+    e.styleH = e.flags & 2 ? (q.styleName !== undefined ? styleRef(q.styleName) : read || styleByName.get('STANDARD')) : (q.shapeFile ? shapeStyle(q.shapeFile) : read || shapeStyle('ltypeshp.shx'));
+  }
 
   // ---------------------------------------------------------------- layers
   const xrefBlockNames = new Set((model.blocks || []).filter((b) => (b.flags & 4) && b.name).map((b) => String(b.name).toUpperCase()));   // links kept as links
   const layers = [];
+  const psHandles = new Map();   // ORS3.2: a named plot style a layer uses → its placeholder in the plot style dictionary
+  const psNamed = (n) => { if (!psHandles.has(n)) psHandles.set(n, next()); return psHandles.get(n); };
   const layerByName = new Map();                   // original name → record
   const layerByNew = new Map();                    // written name → record
   const addLayer = (l) => {
@@ -185,7 +229,7 @@ export function writeDwg(model = {}, opts = {}) {
     mapSrc(l.handle, h);
     const rec = { t: 'LAYER', h, owner: H.layerCtl, name, color, off, frozen: !!l.frozen, locked: !!l.locked, plot: l.plot !== false, frozenNew: !!l.frozenInNewViewports, ...(dep ? { xdep: true, xrefOf } : {}),
       lwIndex: l.lineweight === undefined ? 31 : lwIndex(l.lineweight), ltype: ltypeRef(l.linetype).h || (srcMap.get(hexKey(l.linetype))) || H.ltContinuous,
-      plotstyle: H.plotStyleNormal };
+      plotstyle: l.plotStyleName ? psNamed(l.plotStyleName) : H.plotStyleNormal };   // ORS3.2: a layer's named plot style
     layers.push(rec); layerByName.set(orig, rec); layerByNew.set(name, rec);
     report.layers.push({ name, color: color.rgb !== undefined ? color : color.index });
     return rec;
@@ -249,7 +293,7 @@ export function writeDwg(model = {}, opts = {}) {
     && v.upperRight.x > v.lowerLeft.x && v.upperRight.y > v.lowerLeft.y);
   // (one record with its own view twist — a turned view, 0.5 DR.8 — is written as given too)
   const actives = actIn.length >= 2 && actIn.length <= 4 ? actIn.map((v, i) => ({ v, h: i ? next() : H.vport }))
-    : actIn.length === 1 && num(actIn[0].twist) ? [{ v: actIn[0], h: H.vport }] : [{ v: null, h: H.vport }];
+    : actIn.length === 1 && (num(actIn[0].twist) || actIn[0].asGiven) ? [{ v: actIn[0], h: H.vport }] : [{ v: null, h: H.vport }];   // ORS2.13: asGiven = the view on screen when it was saved (cadcraft's viewstate.js)
 
   // ---------------------------------------------------------------- blocks (records + their entities)
   const blocksIn = Array.isArray(model.blocks) ? model.blocks.slice() : [];
@@ -372,16 +416,16 @@ export function writeDwg(model = {}, opts = {}) {
     switch (type) {
       case 'LINE':
         if (!okP(e.start) || !okP(e.end)) return null;
-        return [{ ...c('LINE'), start: P3(e.start), end: P3(e.end), thickness: num(e.thickness), extrusion: e.extrusion }];
+        { const r = c('LINE'); r.start = P3(e.start); r.end = P3(e.end); r.thickness = num(e.thickness); r.extrusion = e.extrusion; return [r]; }   // fields added in place: no spread copy (PERF.5)
       case 'POINT':
         if (!okP(e.position)) return null;
         return [{ ...c('POINT'), position: P3(e.position), thickness: num(e.thickness), extrusion: e.extrusion, xAxisAngle: num(e.xAxisAngle) }];
       case 'CIRCLE':
         if (!okP(e.center) || !(e.radius > 0)) return null;
-        return [{ ...c('CIRCLE'), center: P3(e.center), radius: e.radius, thickness: num(e.thickness), extrusion: e.extrusion }];
+        { const r = c('CIRCLE'); r.center = P3(e.center); r.radius = e.radius; r.thickness = num(e.thickness); r.extrusion = e.extrusion; return [r]; }
       case 'ARC':
         if (!okP(e.center) || !(e.radius > 0) || !fin(e.startAngle, e.endAngle)) return null;
-        return [{ ...c('ARC'), center: P3(e.center), radius: e.radius, startAngle: e.startAngle, endAngle: e.endAngle, thickness: num(e.thickness), extrusion: e.extrusion }];
+        { const r = c('ARC'); r.center = P3(e.center); r.radius = e.radius; r.startAngle = e.startAngle; r.endAngle = e.endAngle; r.thickness = num(e.thickness); r.extrusion = e.extrusion; return [r]; }
       case 'ELLIPSE': {
         if (!okP(e.center) || !okP(e.majorAxis) || !(e.ratio > 0)) return null;
         let { majorAxis: maj, ratio, startParam: s = 0, endParam: en = 2 * Math.PI } = e;
@@ -399,10 +443,13 @@ export function writeDwg(model = {}, opts = {}) {
         return [{ ...c(type), start: P3(e.start), direction: { x: d.x / n, y: d.y / n, z: d.z / n } }];   // a unit vector, as DXF 11 is
       }
       case 'SOLID': case 'TRACE': case '3DFACE': {
-        const pts = (e.points || []).filter(okP).map(P3);
+        const pts = [];
+        for (const p of e.points || []) if (okP(p)) pts.push(P3(p));
         if (pts.length < 3) return null;
         while (pts.length < 4) pts.push(pts[pts.length - 1]);
-        return [{ ...c(type), points: pts, thickness: num(e.thickness), extrusion: e.extrusion, invisibleEdges: e.invisibleEdges | 0, elevation: num(e.elevation, pts[0].z) }];
+        const r = c(type);
+        r.points = pts; r.thickness = num(e.thickness); r.extrusion = e.extrusion; r.invisibleEdges = e.invisibleEdges | 0; r.elevation = num(e.elevation, pts[0].z);
+        return [r];
       }
       case 'LWPOLYLINE': {
         const v = (e.vertices || []).filter(okP);
@@ -466,6 +513,7 @@ export function writeDwg(model = {}, opts = {}) {
         const seq = atts.length ? { ...common(e, 'SEQEND', head.h), mode: 0 } : null;
         head.attribs = atts.map((x) => x.h); head.seqend = seq ? seq.h : 0;
         B.inserts.push(head.h);
+        { const ax = Math.abs(head.scale.x), ay = Math.abs(head.scale.y), az = Math.abs(head.scale.z); if (Math.abs(ax - ay) > 1e-10 * Math.max(ax, ay) || Math.abs(ax - az) > 1e-10 * Math.max(ax, az)) B.unequal = true; }
         if (atts.length) report.counts.ATTRIB = (report.counts.ATTRIB || 0) + atts.length;
         return [head, ...atts, ...(seq ? [seq] : [])];
       }
@@ -606,6 +654,34 @@ export function writeDwg(model = {}, opts = {}) {
     return rec;
   };
 
+  // extents of model space: the accumulators and the per-record rule (hoisted: the plain entities are added as they are made)
+  let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  const g = (p, r = 0) => { if (!p || !fin(p.x, p.y)) return; const z = num(p.z); minX = Math.min(minX, p.x - r); maxX = Math.max(maxX, p.x + r); minY = Math.min(minY, p.y - r); maxY = Math.max(maxY, p.y + r); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z); };
+  const he0 = hdrIn.EXTMIN, hx0 = hdrIn.EXTMAX;
+  const hdrExt = !!(he0 && hx0 && fin(he0.x, he0.y, hx0.x, hx0.y) && he0.x <= hx0.x && he0.y <= hx0.y && Math.abs(he0.x) < 1e19);
+  const extAdd = (list) => {
+    const r = list[0];
+    switch (r.t) {
+      case 'LINE': g(r.start); g(r.end); break;
+      case 'CIRCLE': case 'ARC': g(r.center, r.radius); break;
+      case 'ELLIPSE': g(r.center, Math.hypot(r.majorAxis.x, r.majorAxis.y)); break;
+      case 'LWPOLYLINE': for (const p of r.vertices) g({ x: p.x, y: p.y, z: r.elevation }); break;
+      case 'POLYLINE_2D': case 'POLYLINE_3D': case 'POLYLINE_PFACE': case 'POLYLINE_MESH': for (const v of list.slice(1)) if (v.point) g(v.point); break;
+      case 'POINT': g(r.position); break;
+      case 'TEXT': case 'MTEXT': case 'INSERT': case 'MINSERT': g(r.insert); break;
+      case 'SOLID': case 'TRACE': case '3DFACE': for (const p of r.points) g(p); break;
+      case 'HATCH': for (const l of r.loops) { if (l.polyline) for (const p of l.polyline.vertices) g(p); } break;
+      case 'SPLINE': for (const p of r.control.length ? r.control : r.fit) g(p); break;
+      default: if (r.defPoint) g(r.defPoint);
+    }
+  };
+  // Plain entities (a LINE, an ARC, a 3DFACE …: no extension data, no reactors, a type that is not a registered class) are encoded
+  // as soon as they are made and only a stub { t, h, pre } is kept: the 1.3 million records of a big drawing were the garbage
+  // collector's work (PERF.5). R2004 and later only (R2000 links neighbours, which are not known yet). The bytes are the same.
+  const store = new ObjectStore();
+  const storeSeq = [];
+  const EARLY = r2004 ? new Set(['LINE', 'CIRCLE', 'ARC', 'POINT', '3DFACE', 'SOLID', 'TRACE', 'LWPOLYLINE', 'ELLIPSE', 'TEXT', 'RAY', 'XLINE']) : null;
+  const earlyOK = (e, r) => EARLY.has(r.t) && !r.eed && !e.extDict && !(e.reactors && e.reactors.length) && !e.xdic;
   // allocate block handles and convert their entities, block by block (header, BLOCK, contents, ENDBLK)
   let invalid = 0;
   for (const B of blocks) {
@@ -620,6 +696,15 @@ export function writeDwg(model = {}, opts = {}) {
       out[0].mode = mode;
       if (!mode) out[0].owner = B.hdr;
       mapSrc(e.handle, out[0].h);
+      if (EARLY && out.length === 1 && earlyOK(e, out[0])) {
+        const rec = out[0], data = encodeEarly(rec, version);
+        if (data) {
+          if (B === MS && !hdrExt) extAdd(out);
+          B.ents.push([{ t: rec.t, h: rec.h, pre: store.add(rec.h, data) }]);
+          count(rec.t);
+          continue;
+        }
+      }
       B.ents.push(out);
       count(out[0].t);
     }
@@ -638,37 +723,23 @@ export function writeDwg(model = {}, opts = {}) {
 
   // ---------------------------------------------------------------- extents (model space)
   let ext = null;
-  {
-    let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-    const g = (p, r = 0) => { if (!p || !fin(p.x, p.y)) return; const z = num(p.z); minX = Math.min(minX, p.x - r); maxX = Math.max(maxX, p.x + r); minY = Math.min(minY, p.y - r); maxY = Math.max(maxY, p.y + r); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z); };
-    const he = hdrIn.EXTMIN, hx = hdrIn.EXTMAX;
-    if (he && hx && fin(he.x, he.y, hx.x, hx.y) && he.x <= hx.x && he.y <= hx.y && Math.abs(he.x) < 1e19) { g(he); g(hx); }
-    else for (const list of MS.ents) {
-      const r = list[0];
-      switch (r.t) {
-        case 'LINE': g(r.start); g(r.end); break;
-        case 'CIRCLE': case 'ARC': g(r.center, r.radius); break;
-        case 'ELLIPSE': g(r.center, Math.hypot(r.majorAxis.x, r.majorAxis.y)); break;
-        case 'LWPOLYLINE': for (const p of r.vertices) g({ x: p.x, y: p.y, z: r.elevation }); break;
-        case 'POLYLINE_2D': case 'POLYLINE_3D': case 'POLYLINE_PFACE': case 'POLYLINE_MESH': for (const v of list.slice(1)) if (v.point) g(v.point); break;
-        case 'POINT': g(r.position); break;
-        case 'TEXT': case 'MTEXT': case 'INSERT': case 'MINSERT': g(r.insert); break;
-        case 'SOLID': case 'TRACE': case '3DFACE': for (const p of r.points) g(p); break;
-        case 'HATCH': for (const l of r.loops) { if (l.polyline) for (const p of l.polyline.vertices) g(p); } break;
-        case 'SPLINE': for (const p of r.control.length ? r.control : r.fit) g(p); break;
-        default: if (r.defPoint) g(r.defPoint);
-      }
-    }
-    if (Number.isFinite(minX)) ext = { min: { x: minX, y: minY, z: minZ }, max: { x: maxX, y: maxY, z: maxZ } };
-  }
+  if (hdrExt) { g(hdrIn.EXTMIN); g(hdrIn.EXTMAX); }
+  else for (const list of MS.ents) if (list[0].pre === undefined) extAdd(list);   // the plain entities encoded early were added as they were made
+  if (Number.isFinite(minX)) ext = { min: { x: minX, y: minY, z: minZ }, max: { x: maxX, y: maxY, z: maxZ } };
 
   // ---------------------------------------------------------------- records for the fixed objects
   const classes = [];
   const classNums = new Map();
+  // FX (sg-2166, AutoCAD 2024 "Drawing file is not valid"): the type number AutoCAD itself gives these objects. In every AutoCAD sample
+  // (testfiles/dwg-samples, R2000 … R2018) an XRECORD is type 79 in every version, and from R2004 on ACDBPLACEHOLDER is 80 and LAYOUT 82 —
+  // their classes are still listed (with their counts) but no object uses the class number. Writing them through a class number (500+)
+  // was a file only lenient readers (the ODA File Converter, ours) take; the ODA File Converter itself saves them as 79 / 80 / 82.
+  const FIXED_TYPE = { XRECORD: 79, ...(VERSION_NUM[version] >= 18 ? { PLACEHOLDER: 80, LAYOUT: 82 } : {}) };
   const classNum = (t) => {
+    if (t === 'XRECORD') return FIXED_TYPE.XRECORD;   // not a class in AutoCAD's files
     if (!classNums.has(t)) { const c = { ...CLASSED[t], num: 500 + classes.length, count: 0 }; classes.push(c); classNums.set(t, c.num); }
     const c = classes.find((x) => x.num === classNums.get(t)); c.count++;
-    return classNums.get(t);
+    return FIXED_TYPE[t] ?? classNums.get(t);
   };
   // fix block names now that paper spaces are settled
   for (const B of blocks) blockByName.set(B.name.toUpperCase(), B);
@@ -676,7 +747,7 @@ export function writeDwg(model = {}, opts = {}) {
   push({ t: 'BLOCK_CONTROL', h: H.blockCtl, owner: 0, entries: userBlocks.map((B) => B.hdr), hardEntries: [MS.hdr, PSs[0].hdr] });
   push({ t: 'LAYER_CONTROL', h: H.layerCtl, owner: 0, entries: layers.map((L) => L.h) });
   push({ t: 'STYLE_CONTROL', h: H.styleCtl, owner: 0, entries: styles.map((s) => s.h) });
-  push({ t: 'LTYPE_CONTROL', h: H.ltypeCtl, owner: 0, count: 1 + ltypes.length, entries: [H.ltContinuous, ...ltypes.map((l) => l.h)], hardEntries: [H.ltByLayer, H.ltByBlock] });
+  push({ t: 'LTYPE_CONTROL', h: H.ltypeCtl, owner: 0, count: 1 + ltypes.length, entries: [H.ltContinuous, ...ltypes.map((l) => l.h)], hardEntries: [H.ltByBlock, H.ltByLayer] });   // ByBlock, then ByLayer: the other way round AutoCAD's AUDIT says "Special Name Incorrect" of both
   push({ t: 'VIEW_CONTROL', h: H.viewCtl, owner: 0, entries: views.map((v) => v.h) });
   push({ t: 'UCS_CONTROL', h: H.ucsCtl, owner: 0, entries: ucsList.map((u) => u.h) });
   push({ t: 'VPORT_CONTROL', h: H.vportCtl, owner: 0, entries: actives.map((a) => a.h) });
@@ -705,7 +776,7 @@ export function writeDwg(model = {}, opts = {}) {
   if (needWipeoutVars) {
     const h = next();
     nodItems.push(['ACAD_WIPEOUT_VARS', h]);
-    extraObjects.push({ t: 'WIPEOUTVARIABLES', h, owner: H.nod, reactors: [H.nod] });
+    extraObjects.push({ t: 'WIPEOUTVARIABLES', h, owner: H.nod, reactors: [H.nod], ...(model.wipeoutFrame === 0 || model.wipeoutFrame === 2 ? { frame: model.wipeoutFrame } : {}) });   // MW.337: the drawing's wipeout frame setting (0 hidden, 1 shown and plotted, 2 shown not plotted)
   }
   push({ t: 'DICTIONARY', h: H.nod, owner: 0, items: nodItems.sort((a, b) => (a[0] < b[0] ? -1 : 1)) });
   for (const o of extraObjects) push(o);
@@ -714,8 +785,9 @@ export function writeDwg(model = {}, opts = {}) {
   // every AutoCAD file has the (empty) page setups dictionary, and the header names it (DICTIONARY_PLOTSETTINGS); it was left 0
   push({ t: 'DICTIONARY', h: H.plotSettingsDict, owner: H.nod, reactors: [H.nod], items: [] });
   push({ t: 'DICTIONARY', h: H.mlsDict, owner: H.nod, reactors: [H.nod], items: [['Standard', H.mlstyle]] });
-  push({ t: 'DICTIONARYWDFLT', h: H.plotStyleDict, owner: H.nod, reactors: [H.nod], items: [['Normal', H.plotStyleNormal]], defaultEntry: H.plotStyleNormal });
+  push({ t: 'DICTIONARYWDFLT', h: H.plotStyleDict, owner: H.nod, reactors: [H.nod], items: [['Normal', H.plotStyleNormal], ...[...psHandles]], defaultEntry: H.plotStyleNormal });
   push({ t: 'PLACEHOLDER', h: H.plotStyleNormal, owner: H.plotStyleDict, reactors: [H.plotStyleDict] });
+  for (const [, ph] of psHandles) push({ t: 'PLACEHOLDER', h: ph, owner: H.plotStyleDict, reactors: [H.plotStyleDict] });   // ORS3.2
   push({ t: 'MLINESTYLE', h: H.mlstyle, owner: H.mlsDict, reactors: [H.mlsDict], name: 'Standard', ltByLayer: H.ltByLayer });
   // linetypes
   push({ t: 'LTYPE', h: H.ltByBlock, owner: H.ltypeCtl, name: 'ByBlock', elements: [] });
@@ -756,15 +828,21 @@ export function writeDwg(model = {}, opts = {}) {
     const kind = B.kind;
     const src = B.recSrc || {};
     const hasAttrs = top.some((r) => r.t === 'ATTDEF');
-    push({ t: 'BLOCK_HEADER', h: B.hdr, owner: H.blockCtl, name: B.name, anonymous: B.name.startsWith('*') && kind === 'block', hasAttrs,
+    // An anonymous block ("*D12", "*U3", "*T7"): the record stores the bare prefix ("*D") and the BLOCK entity the numbered
+    // name, the number being the record's place in the block control's list. That is how AutoCAD's own files are and how
+    // AutoCAD numbers the blocks when it opens a drawing: a record stored as "*D106" at place 56 became "*D10656", and
+    // AUDIT said "Invalid anonymous name" for each (found with AutoCAD 2027). The reader here numbers them the same way.
+    const anon = kind === 'block' && /^\*[A-Za-z]\d*$/.test(B.name) ? B.name.slice(0, 2) : '';
+    const blockName = anon ? anon + userBlocks.indexOf(B) : B.name;
+    push({ t: 'BLOCK_HEADER', h: B.hdr, owner: H.blockCtl, name: anon || B.name, anonymous: B.name.startsWith('*') && kind === 'block', hasAttrs,
       // an external reference (DXF 70 flag 4; the path field alone is no xref: dynamic blocks' copies fill it too): the
       // record says so and names the file; it owns no entities
       isXref: kind === 'block' && !!(B.src.flags & 4), overlaid: kind === 'block' && !!(B.src.flags & 4) && !!(B.src.flags & 8),
       base: B.src.base, xrefPath: kind === 'block' && (B.src.flags & 4) ? String(B.src.xrefPath || '') : '', description: B.src.description || '', owned: top.map((r) => r.h), inserts: kind === 'block' ? B.inserts : [],
-      block: B.block, endblk: B.endblk, layout: B.layout || 0, insertUnits: src.insertUnits | 0, explodable: src.explodable, scalable: src.scalable,
+      block: B.block, endblk: B.endblk, layout: B.layout || 0, insertUnits: src.insertUnits | 0, explodable: src.explodable, scalable: B.unequal ? 0 : src.scalable,   // a block scaled unequally somewhere cannot say "uniform only" (AUDIT: scale invalid)
       eed: eedOf(src.xdata) });   // a dynamic block's anonymous copy keeps its name (AcDbDynamicBlockTrueName[2]) and DesignCenter data
     const blockMode = kind === 'model' ? 2 : kind === 'paper' ? 1 : 0;
-    push({ t: 'BLOCK', h: B.block, mode: blockMode, owner: blockMode ? 0 : B.hdr, layer: H.layer0, ltype: { flag: 0 }, color: { index: 256 }, lw: 29, name: B.name,
+    push({ t: 'BLOCK', h: B.block, mode: blockMode, owner: blockMode ? 0 : B.hdr, layer: H.layer0, ltype: { flag: 0 }, color: { index: 256 }, lw: 29, name: blockName,
       ...(r2004 ? {} : { prev: 0, next: 0 }) });
     top.forEach((r, i) => {
       if (!r2004) { r.prev = i ? top[i - 1].h : 0; r.next = i < top.length - 1 ? top[i + 1].h : 0; }
@@ -799,6 +877,11 @@ export function writeDwg(model = {}, opts = {}) {
   for (const r of recs) {
     if (!r.eed) continue;
     r.eed = r.eed.filter((blk) => {
+      // perf-finish-11 (PERF.30): a block with no handle in it keeps its items as they are (it was copied pair by pair for every entity:
+      // about a gigabyte of arrays at a million entities that carry xdata); one with a handle is rebuilt as before
+      let refs = false;
+      for (const it of blk.items) if (it[0] === 1005 || it[0] === 1003) { refs = true; break; }
+      if (!refs) return true;
       const items = [];
       for (const [code, v] of blk.items) {
         if (code === 1005 || code === 1003) {
@@ -814,15 +897,20 @@ export function writeDwg(model = {}, opts = {}) {
     if (!r.eed.length) delete r.eed;
   }
   if (droppedEed) report.notes.push(msg('ccdwg.write.eed_dropped', { n: droppedEed }));
-  const objects = [];
   let entities = 0;
-  for (const r of recs) {
-    const data = encodeObject(r, ctx);
+  // perf-finish-11 (PERF.30): each record is let go once it is encoded (the blocks' lists of them first), so the records and their bytes are
+  // not both held at the end of a big drawing
+  for (const B of blocks) B.ents = null;
+  for (let i = 0; i < recs.length; i++) {
+    const r = recs[i]; recs[i] = null;
+    if (r.pre !== undefined) { storeSeq.push(r.pre); entities++; continue; }   // encoded when it was made (a plain entity)
+    const data = encodeObject(r, ctx, true);   // a view of a reused buffer: the store copies it at once
     if (!data) { report.notes.push(`internal: no encoder for ${r.t}`); continue; }
-    objects.push({ handle: r.h, data });
+    storeSeq.push(store.add(r.h, data));
     if (!/CONTROL|^LAYER$|^STYLE$|^LTYPE$|^APPID$|^DIMSTYLE$|^VPORT$|^VIEW$|DICTIONARY|PLACEHOLDER|MLINESTYLE|LAYOUT|BLOCK_HEADER/.test(r.t)) entities++;
   }
-  objects.sort((a, b) => a.handle - b.handle);
+  recs.length = 0;
+  const objects = store.seal(storeSeq);   // iterates as the { handle, data } list, in handle order
   const hv = { ...hdrIn };
   if (hv.INSUNITS === undefined) hv.INSUNITS = 0;
   if (hv.LUPREC === undefined) hv.LUPREC = ctx.metric ? 3 : 2;
@@ -836,6 +924,7 @@ export function writeDwg(model = {}, opts = {}) {
   const jd = { created: julian(created), updated: julian(created) };
   const parts = { header: headerBytes, classes: classBytes, objects, measurement: ctx.metric, jd, handseed,
     keys: [handseed, H.blockCtl, H.layerCtl, H.styleCtl, H.ltypeCtl, H.viewCtl, H.ucsCtl, H.vportCtl, H.appidCtl, H.dimstyleCtl, H.vpentCtl, H.nod, H.mlsDict, H.groupDict] };
+  if (model.preview && model.preview.bytes && version !== 'AC1021') parts.preview = model.preview;   // ORS.19 step 1: a picture in the preview section (R2007's pages are laid out another way: no picture there yet)
   parts.acds = SOL.dataStorage();   // R2013+: AcDb:AcDsPrototype_1b (solid-write.js / acds.js), null without ACIS entities
   let bytes;
   if (version === 'AC1015') bytes = layoutR2000(parts);

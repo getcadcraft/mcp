@@ -20,10 +20,11 @@
  */
 import { ids, val } from '../ifc-util.js';
 import { sectionOf } from '../mep-model.js';
+import { syncMepData } from './pipe-specs-model.js';   // 0.9.1 #1499: a run's size may come from the model's own pipe specs
 
 export const PORT_PSET = 'CadCraft_Port';
 const RUN_PSET = 'CadCraft_MepRun';
-const PIPE_SYS = { DOMESTICCOLDWATER: 'cw', DOMESTICHOTWATER: 'hw', SEWAGE: 'san', VENT: 'vent', STORMWATER: 'storm', CHILLEDWATER: 'chw', HEATING: 'hhw', GAS: 'gas', FIREPROTECTION: 'fire' };
+const PIPE_SYS = { DOMESTICCOLDWATER: 'cw', DOMESTICHOTWATER: 'hw', SEWAGE: 'san', VENT: 'vent', STORMWATER: 'storm', CHILLEDWATER: 'chw', HEATING: 'hhw', CONDENSERWATER: 'cdw', GAS: 'gas', FIREPROTECTION: 'fire' };
 const DUCT_SYS = { AIRCONDITIONING: 'supply', VENTILATION: 'return', EXHAUST: 'exhaust' };
 
 const lines = (w, cls) => { try { return ids(w.api, w.mid, cls); } catch (e) { return []; } };
@@ -33,6 +34,7 @@ const enumOf = (v) => { const x = val(v); return x === null || x === undefined ?
 export function readPorts(w) {
   const portIds = lines(w, 'IFCDISTRIBUTIONPORT');
   if (!portIds.length) return [];
+  syncMepData(w);
   // owners: nested (IFC4) or the IFC2X3 port-to-element relation
   const owner = new Map();
   for (const rid of lines(w, 'IFCRELNESTS')) { const r = line(w, rid); for (const h of r?.RelatedObjects || []) owner.set(h.value, r.RelatingObject?.value); }
@@ -92,20 +94,42 @@ export function readPorts(w) {
       port.h = port.shape === 'round' ? port.w : (Number(own.Height) || 0) * w.unitMm || null;
       port.size = port.w; port.nominal = String(own.NominalSize || '') || null;
       port.portName = String(own.PortName || '') || null;
+      port.material = String(own.Material || '') || null;   // FX.1078: the pipe material this connection point names (optional)
     }
     if (!port.system && systemType) port.system = (port.kind === 'duct' ? DUCT_SYS : PIPE_SYS)[systemType] || null;
     out.push(port);
   }
   // fittings' ports joined to a part of another run: that run's size and system (a tee's branch outlet, a reducer's small end)
+  // FX.813: also an ELBOW of the other run (a transition at a corner: the elbow keeps the old size, the transition's far end is the new one)
   const byId = new Map(out.map((p) => [p.id, p]));
+  const KEYS = ['shape', 'size', 'w', 'h', 'nominal', 'system'];
+  const own = new Map(out.map((p) => [p.id, Object.fromEntries(KEYS.map((k) => [k, p[k]]))]));   // before any change, so the order does not matter
   for (const p of out) {
     if (!p.fitting || !p.connectedTo) continue;
     const q = byId.get(p.connectedTo);
-    if (q && q.role === 'run' && !q.fitting && q.run !== p.run) for (const k of ['shape', 'size', 'w', 'h', 'nominal', 'system']) p[k] = q[k];
+    if (q && q.role === 'run' && (!q.fitting || q.fitting === 'bend') && q.run !== p.run && !(q.fitting === 'bend' && p.fitting === 'bend')) Object.assign(p, own.get(q.id));
   }
   return out;
 }
 export const portSets = (w) => new Map(readPorts(w).map((p) => [p.id, p]));
+
+/**
+ * connectedPairs(w) → Map(element id → Set of element ids) — the elements whose ports are joined (IfcRelConnectsPorts), each pair both
+ * ways (#1988: the clash check can leave out a fitting and the pipe it is connected to, which only meet at their common port). Reads
+ * the relations only (w = anything with api + mid: a ModelWriter, or { api, mid } of a loaded model), so it is cheap on big files.
+ */
+export function connectedPairs(w) {
+  const out = new Map();
+  const portOwner = new Map();
+  for (const rid of lines(w, 'IFCRELNESTS')) { const r = line(w, rid); const o = r?.RelatingObject?.value; if (o) for (const h of r.RelatedObjects || []) portOwner.set(h.value, o); }
+  for (const rid of lines(w, 'IFCRELCONNECTSPORTTOELEMENT')) { const r = line(w, rid); if (r?.RelatingPort?.value && r.RelatedElement?.value) portOwner.set(r.RelatingPort.value, r.RelatedElement.value); }
+  const add = (a, b) => { if (!out.has(a)) out.set(a, new Set()); out.get(a).add(b); };
+  for (const rid of lines(w, 'IFCRELCONNECTSPORTS')) {
+    const r = line(w, rid), a = portOwner.get(r?.RelatingPort?.value), b = portOwner.get(r?.RelatedPort?.value);
+    if (a && b && a !== b) { add(a, b); add(b, a); }
+  }
+  return out;
+}
 
 /** The port's origin and its Z axis in the storey's axes (mm), from its placement chain. */
 function placeOf(w, p, storeyLp) {

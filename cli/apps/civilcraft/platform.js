@@ -25,6 +25,7 @@
 
 import { cutSection, lineLength, locateOn } from './terrain-section.js';
 import { cutFill, clipRuns } from './sections.js';
+import { pointInPolygon } from './geom2d.js';
 
 // ---------------------------------------------------------------------------
 // Cut and fill map
@@ -44,7 +45,7 @@ export function depthMap(ground, design, { cell, region = null, bounds = null, m
   let c = cell > 0 ? cell : Math.sqrt((W * H) / 40000);
   while ((W / c) * (H / c) > maxCells) c *= 2;
   out.cell = c;
-  const inPoly = (poly, x, y) => { let k = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const p = poly[i], q = poly[j]; if ((p.y > y) !== (q.y > y) && x < ((q.x - p.x) * (y - p.y)) / (q.y - p.y) + p.x) k = !k; } return k; };
+  const inPoly = (poly, x, y) => pointInPolygon(x, y, poly);
   const i0 = Math.floor(b.minX / c), i1 = Math.ceil(b.maxX / c), j0 = Math.floor(b.minY / c), j1 = Math.ceil(b.maxY / c), A = c * c;
   for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) {
     const x = (i + 0.5) * c, y = (j + 0.5) * c;
@@ -179,8 +180,8 @@ export function freeSectionCsv(sec, { units = 'ft', t = (k, v) => k } = {}) {
 }
 
 /** A section drawing: ground (ink), design (blue), cut and fill shaded, distance and level ticks. `t(key, vars)` words it. */
-export function freeSectionSvg(sec, { t = (k) => k, units = 'ft', vexag = 0, width = 900, height = 360 } = {}) {   // vexag 0 = fit the height (at most 10×)
-  const pts = [...sec.ground.flat(), ...sec.design.flat()];
+export function freeSectionSvg(sec, { t = (k) => k, units = 'ft', vexag = 0, width = 900, height = 360, also = [], extra = null } = {}) {   // vexag 0 = fit the height (at most 10×); also + extra: 0.12 #2116, model-cut.js (more points to keep in view, more drawing in the same scale)
+  const pts = [...sec.ground.flat(), ...sec.design.flat(), ...also.filter((p) => Number.isFinite(p?.z))];
   if (!pts.length) return '';
   const m = { l: 56, r: 16, t: 30, b: 34 };
   const zmin = Math.min(...pts.map((p) => p.z)), zmax = Math.max(...pts.map((p) => p.z));
@@ -208,6 +209,6 @@ export function freeSectionSvg(sec, { t = (k) => k, units = 'ft', vexag = 0, wid
     `<text x="${m.l}" y="14" font-size="13" font-weight="600" fill="currentColor">${title.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text><text x="${m.l}" y="27" font-size="11" fill="currentColor">${sub.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>` +
     `<line x1="${m.l}" y1="${height - m.b}" x2="${width - m.r}" y2="${height - m.b}" stroke="currentColor"/><line x1="${m.l}" y1="${m.t}" x2="${m.l}" y2="${height - m.b}" stroke="currentColor"/>${ticks.join('')}${zticks.join('')}` +
     shade + `<path d="${path(sec.ground)}" fill="none" stroke="#222" stroke-width="1.6"/>` + (sec.design.length ? `<path d="${path(sec.design)}" fill="none" stroke="#2e6fb0" stroke-width="1.6" stroke-dasharray="6 3"/>` : '') +
-    sec.marks.slice(1, -1).map((p) => `<line x1="${X(p.o).toFixed(1)}" y1="${m.t}" x2="${X(p.o).toFixed(1)}" y2="${height - m.b}" stroke="#999" stroke-dasharray="2 3"/>`).join('') + '</svg>';
+    sec.marks.slice(1, -1).map((p) => `<line x1="${X(p.o).toFixed(1)}" y1="${m.t}" x2="${X(p.o).toFixed(1)}" y2="${height - m.b}" stroke="#999" stroke-dasharray="2 3"/>`).join('') + (extra ? extra({ X, Y, kx, ky }) : '') + '</svg>';
 }
 export { lineLength, locateOn };

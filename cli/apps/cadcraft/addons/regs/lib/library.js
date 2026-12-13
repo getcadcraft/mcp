@@ -23,7 +23,54 @@ export function apiBase() {
   try { if (/^https?:$/.test(location.protocol) && /(^|\.)getcadcraft\.com$|^localhost$|^127\.0\.0\.1$/.test(location.hostname)) return location.origin; } catch (e) { /* not a page */ }
   return 'https://getcadcraft.com';
 }
-const defaultFetch = (url) => fetch(url, { credentials: 'omit' }).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+/* NET.2 (Lucas, Discord 2026-11-12): every Library answer has a deadline that covers the body too and a size cap, so a server that
+ * misbehaves (hangs, trickles, or sends far too much) costs a clear "failed" instead of memory or a stuck install. A region list is a
+ * few KB and a pack ~4 KB today; 2 MB per answer leaves room and refuses anything past it. */
+export const MAX_ANSWER_BYTES = 2 * 1024 * 1024;
+export const TIMEOUT_MS = 15000;
+
+/** The body as text, never more than `max` bytes (Content-Length checked first; the stream is cancelled once it passes the cap). */
+export async function readCapped(r, max = MAX_ANSWER_BYTES) {
+  const len = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('content-length') : NaN);
+  // i18n-ignore: technical reason, shown after the pack name
+  if (Number.isFinite(len) && len > max) { try { await r.body?.cancel?.(); } catch (e) { /* gone */ } throw new Error('answer too big'); }
+  if (!r.body || typeof r.body.getReader !== 'function') {
+    const t = await r.text();
+    // i18n-ignore: technical reason, shown after the pack name
+    if (t.length > max) throw new Error('answer too big');
+    return t;
+  }
+  const reader = r.body.getReader(), parts = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    // i18n-ignore: technical reason, shown after the pack name
+    if (n > max) { try { await reader.cancel(); } catch (e) { /* gone */ } throw new Error('answer too big'); }
+    parts.push(value);
+  }
+  const all = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) { all.set(p, at); at += p.byteLength; }
+  return new TextDecoder().decode(all);
+}
+
+export async function boundedJson(url, { fetchFn = (u, o) => fetch(u, o), timeoutMs = TIMEOUT_MS, max = MAX_ANSWER_BYTES } = {}) {
+  const ac = typeof AbortController === 'function' ? new AbortController() : null;
+  let timer = null;
+  // i18n-ignore: technical reason, shown after the pack name
+  const slow = new Promise((_, no) => { timer = setTimeout(() => { if (ac) ac.abort(); no(new Error('timed out')); }, timeoutMs); });
+  slow.catch(() => {});
+  try {
+    return await Promise.race([(async () => {
+      const r = await fetchFn(url, { credentials: 'omit', ...(ac ? { signal: ac.signal } : {}) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return JSON.parse(await readCapped(r, max));
+    })(), slow]);
+  } finally { clearTimeout(timer); }
+}
+const defaultFetch = (url) => boundedJson(url);
 
 let mem = null;   // when localStorage is not there (a test, a locked-down browser): this session only
 function load() {
@@ -62,6 +109,7 @@ export async function countryPacks(cc, { fetchJson = defaultFetch } = {}) {
 }
 
 export async function install(cc, { fetchJson = defaultFetch } = {}) {
+  // i18n-ignore: technical reason, shown after the pack name
   if (!/^[A-Z]{2}$/.test(cc)) return { ok: false, name: cc, packs: [], failed: ['bad country'] };
   const j = await fetchJson(apiBase() + '/api/v1/library/regulations/' + cc);
   const rows = Array.isArray(j?.data?.packs) ? j.data.packs : [];
@@ -69,14 +117,18 @@ export async function install(cc, { fetchJson = defaultFetch } = {}) {
   await Promise.all(rows.map(async (row) => {
     try {
       const url = String(row.file_url || '');
+      // i18n-ignore: technical reason, shown after the pack name
       if (!/^https:\/\/[^\s"<>]+\/item\.json$/.test(url) && !url.startsWith(apiBase() + '/')) throw new Error('no item.json link');
       const item = await fetchJson(url.replace(/^https:\/\/getcadcraft\.com/, apiBase()));
       const c = cleanPack(item && item.kind === 'regulation' ? item.regulation : null);
+      // i18n-ignore: technical reason, shown after the pack name
       if (!c.ok) throw new Error(c.errors[0] || 'not a pack');
+      // i18n-ignore: technical reason, shown after the pack name
       if (c.pack.id !== row.pack_id || c.pack.jurisdiction.country !== cc) throw new Error('the pack is not the one listed');
       packs.push({ pack: c.pack, uuid: String(row.uuid || ''), version: Number(row.version) || null, sha256: String(row.sha256 || ''), item_url: String(row.item_url || '') });
     } catch (e) { failed.push((row && row.name ? row.name + ': ' : '') + (e && e.message)); }
   }));
+  // i18n-ignore: technical reason, shown after the pack name
   if (failed.length || !packs.length) return { ok: false, name: j?.data?.name || cc, packs: [], failed: failed.length ? failed : ['no packs for this country yet'] };
   const order = rows.map((r) => r.pack_id);
   packs.sort((a, b) => order.indexOf(a.pack.id) - order.indexOf(b.pack.id));

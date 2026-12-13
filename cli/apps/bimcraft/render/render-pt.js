@@ -256,7 +256,8 @@ async function webglTraceStill(scene, settings, { w, h, onProgress, signal, seco
     }
     // the ground
     if (settings.ground) {
-      const gm = new THREE.MeshStandardMaterial({ color: sky.plain ? '#f4f4f2' : '#cbc6bb', roughness: 1, metalness: 0 });
+      const gl = scene.groundLook;   // see render-core.js: the adapter's own ground look, else the matte plane
+      const gm = new THREE.MeshStandardMaterial({ color: gl ? gl.color : sky.plain ? '#f4f4f2' : '#cbc6bb', roughness: gl ? gl.rough : 1, metalness: gl ? gl.metal : 0 });
       const ground = new THREE.Mesh(new THREE.CircleGeometry(R * 60, 96), gm);
       ground.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...up));
       const lift = (c[0] * up[0] + c[1] * up[1] + c[2] * up[2]) - (scene.groundAt ?? 0) + R * 1e-4;
@@ -346,7 +347,10 @@ export function queueRenderer({ lanDevices = null } = {}) {
   let cache = null;   // { tris (the packed scene it was made for), tracer }
   const toPng = (bytes, w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').putImageData(new ImageData(bytes, w, h), 0, 0); return toBlob(c); };
   return {
-    async packed(pk, settings, { signal = null, onProgress = null } = {}) {
+    async packed(pk, settings, { signal = null, finishAsked = null, onProgress = null } = {}) {
+      // Finish now: the tracer stops after the pass in work (it can only return between passes) and the picture so far goes on to
+      // denoise and encode; `signal` still means stop (throws cancelled)
+      const stopSig = finishAsked ? { get aborted() { return !!signal?.aborted || !!finishAsked(); } } : signal;
       const w = pk.w, h = pk.h, target = QUALITY[settings.quality] || QUALITY.good;
       if (!cache || cache.tris !== pk.tris) {
         cache?.tracer.dispose();
@@ -357,24 +361,25 @@ export function queueRenderer({ lanDevices = null } = {}) {
       // other computers on the network (CU.7, inside Studio): the frame's samples split by speed (compute's hybrid.js); the
       // picture alone comes back from them (no guides: not denoised then)
       const lan = lanDevices ? await lanDevices({ W: w, H: h, scene: { kernel: 'pt-ref', params: {}, buffers: (await import('./pt-ref-job.js')).shareable(pk, blueNoise()) } }).catch(() => []) : [];
-      let layers;
+      let layers, made = 0;
       if (lan.length) {
         const { createHybrid } = await import('../compute/hybrid.js');
         const hy = createHybrid({ devices: [{ id: 'gpu', kind: 'gpu', renderRange: (s0, spp, o) => tracer.renderRange(s0, spp, o) }, ...lan], W: w, H: h });
-        await hy.run({ passes: Math.ceil(target / 4), spp: 4, signal, onPass: (acc, n) => onProgress?.(Math.min(1, n / target)) });
+        await hy.run({ passes: Math.ceil(target / 4), spp: 4, signal, onPass: (acc, n) => { made = n; onProgress?.(Math.min(1, n / target), { n, of: target }); } });   // other computers: stop only, no early finish
         for (const d of lan) d.release?.();
         if (signal?.aborted) throw Object.assign(new Error('stopped'), { code: 'cancelled' });
         layers = { w, h, accum: hy.accum, aux: null, stride: 0, nElements: 0, groups: [], exposure: ev, wb };
       } else {
-        const r = await tracer.run({ spp: Math.max(0, target - tracer.samples), signal, onPreview: (b, ww, hh, n) => onProgress?.(Math.min(1, n / target)) });
-        if (r.stopped) throw Object.assign(new Error('stopped'), { code: 'cancelled' });
+        const r = await tracer.run({ spp: Math.max(0, target - tracer.samples), signal: stopSig, onPreview: (b, ww, hh, n) => onProgress?.(Math.min(1, n / target), { n, of: target }) });
+        made = r.samples;
+        if (r.stopped && signal?.aborted) throw Object.assign(new Error('stopped'), { code: 'cancelled' });
         layers = { w, h, accum: await tracer.accum(), aux: pk.auxStride ? await tracer.aux() : null, stride: pk.auxStride || 0, nElements: hu[HW.ELEMENTS], groups: pk.groups, exposure: ev, wb };
       }
       if (settings.denoise && layers.aux && layers.nElements >= 2) {
         try { const { denoiseLayers } = await import('./denoise.js'); layers.denoised = (await denoiseLayers(layers)).lin; } catch { /* the noisy picture */ }
       }
       const bytes = compose(layers, settings.mix, { exposure: ev, wb, post: settings.post, lut: lutFor(settings) });
-      return { blob: await toPng(bytes, w, h), w, h };
+      return { blob: await toPng(bytes, w, h), w, h, passes: made, of: target, early: made < target && !!finishAsked && finishAsked() };
     },
     frameHeader(base, fr, settings) { return setCamera(base, fr.camera, settings, { camera1: fr.camera1 }); },
     async video(blobs, { w, h, fps, format }) {

@@ -3,7 +3,7 @@
 /**
  * test.mjs — the P&ID add-on's Node tests (0.7 LC.5). The symbol library, lines and line numbers, how things connect, the
  * checks, the lists (CSV and a workbook read back by an independent reader), then the add-on in CadCraft (t-addon.mjs).
- *   node public_html/assets/apps/cadcraft/dev/addons/pid/test/test.mjs [--verbose]
+ *   node public_html/assets/apps/cadcraft/0.14.2/addons/pid/test/test.mjs [--verbose]
  */
 import path from 'node:path';
 import fs from 'node:fs';
@@ -144,7 +144,7 @@ section('Connections');
   ok(tr1.terminals.join() === 'P-101 (suction)' && tr1.branches.join() === '', 'trace through the valve: P-101 (suction)', JSON.stringify(tr1));
   // a rotated and moved pump: the nozzle follows the reference
   const m2 = MD.scan([sym('9', 'pump-cf', 10, 10, { tag: 'P-9' }, Math.PI / 2)]);
-  ok(near(m2.symbols[0].conns[0].x, 10) && near(m2.symbols[0].conns[0].y, 9), 'turned a quarter: the suction is below the centre');
+  ok(near(m2.symbols[0].conns[0].x, 10) && near(m2.symbols[0].conns[0].y, 9), 'turned a quarter: the suction is below the center');
   // two symbols that touch are connected without a line
   const m3 = MD.scan([sym('a', 'gate', 0, 0), sym('b', 'gate', 4, 0)]);
   ok(MD.linkedTo(m3, 'a', 'out').some((j) => j.uid === 'b' && j.at === 'in'), 'symbols touching are joined');

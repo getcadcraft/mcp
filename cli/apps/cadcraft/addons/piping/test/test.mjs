@@ -4,7 +4,7 @@
  * test.mjs — the Piping add-on's Node tests (0.5 MQ.2, MQ.5). The tables against the standards' printed figures, runs, fittings,
  * slope and the schedule against examples worked by hand (each worked beside it), then the add-on in CadCraft (t-addon.mjs),
  * files with and without it (t-files.mjs) and the TakeoffCraft link (t-takeoff.mjs).
- *   node public_html/assets/apps/cadcraft/dev/addons/piping/test/test.mjs [--verbose]
+ *   node public_html/assets/apps/cadcraft/0.14.2/addons/piping/test/test.mjs [--verbose]
  */
 import path from 'node:path';
 import fs from 'node:fs';
@@ -91,7 +91,7 @@ section('Runs: data, elbows, reducers, branches, valves (a drawing in inches)');
   ok(arcs.length === 2 && arcs.some((a) => near(a.r, 3 + 1.1875)) && arcs.some((a) => near(a.r, 3 - 1.1875)), 'double line: the elbow\'s outside (r 4.1875) and inside (r 1.8125)', JSON.stringify(arcs.map((a) => a.r)));
   ok(ents.some((e) => e.type === 'line' && near(e.y1, 1.1875) && near(e.y2, 1.1875)), 'the sides 1.1875 in (half of 2.375) from the centerline');
   const single = PP.drawPipe(run({}));
-  ok(single.filter((e) => e.type === 'line').length === 2 && !single.some((e) => e.type === 'arc') && single.some((e) => e.type === 'text' && e.s === '2" CW'), 'single line: the centerline corner to corner, labelled 2" CW', JSON.stringify(single.filter((e) => e.type === 'text').map((e) => e.s)));
+  ok(single.filter((e) => e.type === 'line').length === 2 && !single.some((e) => e.type === 'arc') && single.some((e) => e.type === 'text' && e.s === '2" CW'), 'single line: the centerline corner to corner, labeled 2" CW', JSON.stringify(single.filter((e) => e.type === 'text').map((e) => e.s)));
   // a size change on a straight: reducer 1.5 × the larger OD = 3.5625 in
   const R = run({ pts: [[0, 0], [60, 0], [120, 0]], segs: [{ size: '2' }, { size: '1-1/2' }], lines: 'double' });
   const lr = PP.layoutPipe(R);

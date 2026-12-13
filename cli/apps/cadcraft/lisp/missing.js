@@ -6,7 +6,8 @@
  * can tell a gap in CadCraft from a typing mistake in the routine. help/run-lisp.md lists the same families.
  */
 const NAMES = new Set([
-  'GRREAD', 'DICTADD', 'DICTNEXT', 'DICTREMOVE', 'DICTRENAME', 'DICTSEARCH', 'NAMEDOBJDICT', 'XDROOM', 'XDSIZE',
+  'DICTADD', 'DICTNEXT', 'DICTREMOVE', 'DICTRENAME', 'DICTSEARCH', 'NAMEDOBJDICT',   // ORS2.11: XDROOM, XDSIZE and REGAPP are built (xdata.js)
+ 
   'SNVALID', 'XLOAD', 'XUNLOAD', 'ARX', 'ARXLOAD', 'ARXUNLOAD', 'AUTOARXLOAD', 'AUTOLOAD', 'AUTOXLOAD', 'VLARTS-INIT',
   'ACAD_HELPDLG', 'INITDIA', 'TABLET', 'SETCFG', 'GETCFG',
   'VLAX-ADD-CMD', 'VLAX-REMOVE-CMD', 'VLAX-GET-OR-CREATE-OBJECT', 'VLAX-CREATE-OBJECT', 'VLAX-GET-OBJECT', 'VLAX-IMPORT-TYPE-LIBRARY',
@@ -15,7 +16,9 @@ const NAMES = new Set([
   'VL-VBALOAD', 'VL-VBARUN', 'VL-VLX-LOADED-P', 'VL-LIST-LOADED-VLX', 'VL-UNLOAD-VLX', 'VL-LIST-EXPORTED-FUNCTIONS',
   'VL-ANNOTATIVE-GET', 'VL-ANNOTATIVE-SET',
 ]);
-const PREFIXES = ['VLR-', 'VLAX-CURVE-', 'ACET-', 'DOS_', 'VLAX-LDATA-'];
+const PREFIXES = ['VLR-', 'ACET-', 'DOS_', 'VLAX-LDATA-'];
+/** ORS.31: the list itself, for the LISP editor's "not built here yet" list (lispedit-ui.js). */
+export const missingList = () => ({ names: [...NAMES].sort(), prefixes: PREFIXES.slice() });
 
 export function knownMissing(name) {
   const n = String(name).toUpperCase();

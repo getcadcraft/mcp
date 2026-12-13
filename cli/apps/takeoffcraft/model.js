@@ -19,6 +19,9 @@
  *   marks   [{ id, item, sheet, kind, pts: [{x,y}], holes: [[{x,y}]], …extras }]   PDF user space
  *           extras (optional, MARK_EXTRAS; validated by readProject, carried by files and the clipboard):
  *             deducts  [segment index]   linear: segments drawn but not counted (a door in a wall run) — T2
+ *             opens    [[width, height]]  linear, feet: the door and window openings in this wall run (0.10 BK.11). Each is deducted
+ *                                         once from the wall area (run × the item's height) by the shared rule, quantities/rules.js
+ *                                         'wall.side'. BimCraft's takeoff hands them over; the run's length is not changed
  *             area     bid area id        the building / floor / phase the mark belongs to — T12
  *             flag     'rev'              the drawing changed under it when it moved to a revised sheet: check it — T13
  *             pitch    rise per 12        this mark's own pitch (instead of its item's) — T15
@@ -44,11 +47,17 @@ import { cleanAddonData } from './addons.js';
 import { segmentLengths, areaWithHoles, isConvex, overlapArea, bounds } from './geom.js';
 import { normalBid, bidUsed } from './bid.js';
 import { cleanBids, cleanAwards, applyAwards, cleanRequests } from './level.js';
-import { UNITS, UNITS_FOR, DEFAULT_UNIT, lengthUnitOf, areaUnitOf, ftTo, sqftTo, withWaste, extendCents, MAX_PITCH, slopeFactor, hipFactor, roundTo } from './units.js';
+import { UNITS, UNITS_FOR, DEFAULT_UNIT, lengthUnitOf, areaUnitOf, ftTo, sqftTo, withWaste, extendCents, MAX_PITCH, slopeFactor, hipFactor, roundTo, currencySymbol } from './units.js';
 import { parse, evaluate } from './formula.js';
 import { t } from './i18n.js';
+import { wallSide, deducts } from './quantities/rules.js';   // 0.10 BK.11 (bk-quantities-10): the one stated measuring rule, shared with BimCraft
+// 0.10 BK.42 (bk-measure-10): the measurement method the takeoff carries (set by BimCraft's hand-over; none = the CadCraft default)
+import { cleanMethod, findMethod, defaultMethod, isDefault, methodRule, methodLine, builtinMethods } from './quantities/methods.js';
 import { readSupply, writeSupply } from './supply.js';
+import { cleanQchg } from './qchanges.js';   // MW.354: what each item measured before a revision
+import { makeSignoff, cleanSignoff, holds } from './tables/signoff.js';   // 0.10 BK.62 (bk-r3-schedules-10): the estimate's sign-off, recorded in the file
 import { readCarbon, writeCarbon } from './carbon.js';   // 0.8 EG.14 (takeoff_PART_3): embodied carbon choices, kept in the project file   // 0.8 EG.51 (takeoff_PART_2): supplier stock and lead-time files, kept in the project file
+import { openBlock, nextNumber, savedCounter, dropBlocks, idNumbers, narrowIds, maxOf, FILE_IDS, TAKEOFF_LIMIT } from './history/ids.js';   // 0.11 DC.27: each session's ids from its own random tag
 import { readLearn, writeLearn } from './learn.js';   // 0.8 SU.811 (sx-learn): what it learned, kept in the project file
 
 export const FORMAT = 'takeoffcraft-project';
@@ -116,7 +125,10 @@ export function normalNote(f) {
   return { id: String(f.id), sheet: f.sheet, kind: f.kind, pts, text, status: NOTE_STATUS.includes(f.status) ? f.status : 'open' };
 }
 
-export const MARK_EXTRAS = ['deducts', 'area', 'flag', 'pitch', 'slopes', 'group', 'z'];
+export const MARK_EXTRAS = ['deducts', 'area', 'flag', 'pitch', 'slopes', 'group', 'z', 'opens', 'junc'];
+const juncOk = (j) => Array.isArray(j) && j.length === 2 && j.every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e7) && (j[0] > 0 || j[1] > 0);
+export const MAX_OPENS = 500;   // openings on one wall run
+const openOk = (o) => Array.isArray(o) && o.length === 2 && feetOk(o[0]) && feetOk(o[1]);
 export const SLOPE_KINDS = ['flat', 'rake', 'hip'];
 const pitchOk = (p) => typeof p === 'number' && Number.isFinite(p) && p >= 0 && p <= MAX_PITCH;
 /** 0.9: an item's temperature (a spec such as the lowest pour or install temperature), held in kelvin: above 0 K, below 10,000 K. */
@@ -128,6 +140,8 @@ export const sheetKey = (hash, pageIndex) => hash + ':' + pageIndex;
 export function markExtras(m) {
   const o = {};
   if (m.kind === 'linear' && m.deducts?.length) o.deducts = m.deducts.slice();
+  if (m.kind === 'linear' && m.opens?.length) o.opens = m.opens.map((x) => [x[0], x[1]]);
+  if (m.kind === 'linear' && juncOk(m.junc)) o.junc = [m.junc[0], m.junc[1]];
   if (m.area) o.area = m.area;
   if (m.group) o.group = m.group;
   if (m.flag) o.flag = m.flag;
@@ -158,6 +172,11 @@ export function readExtras(raw, m, ctx = {}) {
     });
     if (raw.slopes.length === n && sl.some(Boolean)) o.slopes = sl;      // other segments than the run has: dropped
   }
+  if (m.kind === 'linear' && Array.isArray(raw?.opens)) {                 // 0.10 BK.11: a wrong entry is dropped, the others kept
+    const op = raw.opens.filter(openOk).slice(0, MAX_OPENS).map((x) => [x[0], x[1]]);
+    if (op.length) o.opens = op;
+  }
+  if (m.kind === 'linear' && juncOk(raw?.junc)) o.junc = [raw.junc[0], raw.junc[1]];   // 0.10 BK.42: [to the face, overlap] square feet off this run's wall face where walls meet
   if (m.kind === 'linear' && Array.isArray(raw?.deducts)) {
     const n = m.pts.length - 1;
     const d = [...new Set(raw.deducts.filter((i) => Number.isInteger(i) && i >= 0 && i < n))].sort((a, b) => a - b);
@@ -190,10 +209,13 @@ export class Takeoff {
 
   /** One undoable edit. fn(state) mutates; returning false cancels it (nothing recorded). */
   change(label, fn) {
+    if (this.state.handover) { this.emit('refused'); return false; }   // MW.446: a handed-over takeoff opens read only: every edit comes through here, and is refused with one message
     const before = clone(this.state);
     let r;
     try { r = fn(this.state); } catch (err) { this.state = before; throw err; }
     if (r === false) { this.state = before; return false; }
+    // 0.10 BK.62: an edit that changes any figure of a signed-off estimate clears the sign-off (inside this undo step: undo brings both back)
+    if (this.state.signoff && !signoffHolds(this.state)) { this.cleared = this.state.signoff; delete this.state.signoff; } else this.cleared = null;
     this.undoStack.push({ label, before });
     if (this.undoStack.length > 300) this.undoStack.shift();
     this.redoStack = [];
@@ -222,7 +244,10 @@ export class Takeoff {
   get canUndo() { return this.undoStack.length > 0; }
   get canRedo() { return this.redoStack.length > 0; }
 
-  nextId(prefix) { this.state.seq = (this.state.seq || 0) + 1; return prefix + this.state.seq; }
+  nextId(prefix) { this.state.seq = nextNumber((this.state.seq || 0) + 1, this); return prefix + this.state.seq; }   // 0.11 DC.27: past its tag's last number, a new tag
+  /** 0.11 DC.27: a file was opened: this session hands out its new ids from a random tag of its own (history/ids.js), so two people
+   *  adding to the same file do not make the same id. `seq` holds the last number handed out. */
+  takeIdBlock() { this.state.seq = openBlock(this, this.state.seq || 0, idNumbers(this.state), { last: true }); return this.state.seq; }
 
   // ---- reads ----
   item(id) { return this.state.items.find((i) => i.id === id) || null; }
@@ -314,7 +339,7 @@ export class Takeoff {
       if (next.type !== it.type && s.marks.some((m) => m.item === id && m.kind === it.type)) throw new Error(t('err.item.type'));
       if (s.marks.some((m) => m.item === id && !kinds.has(m.kind))) throw new Error(t('err.item.cond'));
       if (next.type === 'fixed' && next.area && !(s.areas || []).some((a) => a.id === next.area)) delete next.area;
-      for (const k of ['tempK', 'backout', 'backoutOf', 'pitch', 'slope', 'thickFt', 'baseFt', 'headFt', 'conds', 'crew', 'xd', 'csi', 'qty', 'area', 'origin']) if (!(k in next)) delete it[k];     // turned off: the fields go
+      for (const k of ['tempK', 'backout', 'backoutOf', 'pitch', 'slope', 'thickFt', 'baseFt', 'headFt', 'conds', 'crew', 'xd', 'csi', 'qty', 'area', 'origin', 'given', 'note']) if (!(k in next)) delete it[k];     // turned off: the fields go
       Object.assign(it, next);
     });
   }
@@ -493,6 +518,74 @@ export class Takeoff {
     });
   }
 
+  // ---- the estimate's sign-off (0.10 BK.62): who, when, what total; kept in the file; gone when a figure changes ----
+  signoff() { return this.state.signoff || null; }
+  /** A person signs the estimate as it stands. → { ok, signoff } | { ok: false, error: 'name' | 'when' | 'total' | 'empty' } */
+  signOff({ by, role = '', at = new Date().toISOString() } = {}) {
+    if (this.state.handover) { this.emit('refused'); return { ok: false, error: 'readonly' }; }   // MW.446
+    const est = baseEstimate(this.state);
+    if (!this.state.items.length) return { ok: false, error: 'empty' };
+    const r = makeSignoff({ by, role, at, total: est.total, currency: currencySymbol(), lines: estimateLines(est), missing: missingRates(est).length });
+    if (!r.ok) return r;
+    this.change(t('undo.signoff'), (s) => { s.signoff = r.signoff; });
+    return r;
+  }
+  clearSignoff() { return this.change(t('undo.signoff.clear'), (s) => { if (!s.signoff) return false; delete s.signoff; }); }
+
+  // ---- hand over (MW.446): a signed-off takeoff saved as a sealed copy that opens read only ----
+  get readOnly() { return !!this.state.handover; }
+  /** A mark seen by a person while stepping through them; kept with the mark's figures, so a changed mark is unseen again. Not an edit (no undo step, the sign-off stays). */
+  markSeen(id) {
+    const m = this.mark(id);
+    if (!m || this.state.handover) return false;
+    const sig = markSig(m);
+    if (this.state.reviewed?.[id] === sig) return false;
+    (this.state.reviewed ||= {})[id] = sig;
+    this.version++;
+    this.emit('review');
+    return true;
+  }
+  isSeen(m) { return this.state.reviewed?.[m.id] === markSig(m); }
+  /** FX.1125: after a review, accept every mark still "to check": the flagged ones are unflagged and the ones nobody looked at are marked seen. One undo step
+   *  (the seen list is part of what Undo brings back). → how many marks were accepted; false when there is nothing to accept (or a handed-over takeoff). */
+  acceptAll() {
+    let n = 0;
+    const r = this.change(t('undo.accept.all'), (s) => {
+      const seen = { ...(s.reviewed || {}) };
+      for (const m of s.marks) {
+        let was = false;
+        if (m.flag) { delete m.flag; was = true; }
+        if (seen[m.id] !== markSig(m)) { seen[m.id] = markSig(m); was = true; }
+        if (was) n++;
+      }
+      if (!n) return false;
+      s.reviewed = seen;
+    });
+    return r === false ? 0 : n;
+  }
+  /** What was reviewed: marks, seen ones, lines with no rate, pages with no marks. */
+  reviewCounts() { return reviewCounts(this.state, this); }
+  /** The takeoff file for a handover: the file as it stands plus the `handover` member. This takeoff stays as it is (editable). → { ok, json } | { ok: false, error: 'signoff' } */
+  handoverJSON({ at = new Date().toISOString() } = {}) {
+    if (this.state.handover) return { ok: false, error: 'already' };
+    if (!signoffHolds(this.state)) return { ok: false, error: 'signoff' };
+    const so = this.state.signoff;
+    const json = this.toJSON(at);
+    json.handover = { format: HANDOVER_FORMAT, version: 1, by: so.by, ...(so.role ? { role: so.role } : {}), at, signoff: { ...so }, review: reviewCounts(this.state, this), seal: so.print };
+    return { ok: true, json };
+  }
+  /** A handed-over takeoff becomes a new, editable one: no handover, no sign-off, and a line "from the handover of …" kept in the file. */
+  makeWorkingCopy() {
+    const h = this.state.handover;
+    if (!h) return false;
+    delete this.state.handover; delete this.state.signoff;
+    this.state.copyOf = { by: h.by, at: h.at };
+    this.undoStack = []; this.redoStack = [];
+    this.markUnsaved();
+    this.emit('load');
+    return true;
+  }
+
   // ---- the bid summary and proposal (T19) ----
   bid() { return normalBid(this.state.bid); }
   setBid(patch, label = t('undo.bid')) {
@@ -654,7 +747,7 @@ export class Takeoff {
    * (old user space → new), the ones in `flagged` marked for review. `scale`, when given, becomes the new sheet's
    * scale if it has none. → number of marks moved
    */
-  carryMarks(ids, to, move, { flagged = new Set(), scale = null, label = t('undo.rev.carry') } = {}) {
+  carryMarks(ids, to, move, { flagged = new Set(), scale = null, label = t('undo.rev.carry'), extra = null } = {}) {   // extra(state): more to write in the same undo step (MW.354: the quantities before)
     const set = new Set(ids);
     let n = 0;
     this.change(label, (s) => {
@@ -668,6 +761,7 @@ export class Takeoff {
       }
       if (!n) return false;
       if (scale && !s.sheets[to]?.scale) s.sheets[to] = { ...(s.sheets[to] || {}), scale };
+      if (extra) extra(s);
     });
     return n;
   }
@@ -685,8 +779,8 @@ export class Takeoff {
   toJSON(savedAt = new Date().toISOString()) {
     const s = this.state;
     return {
-      format: FORMAT, version: FORMAT_VERSION, app: 'TakeoffCraft', savedAt,
-      name: s.name, seq: s.seq,
+      format: FORMAT, version: FORMAT_VERSION, formatVersion: FILE_IDS, app: 'TakeoffCraft', savedAt,   // formatVersion (0.11 DC.27): ids from session blocks; older builds ignore it
+      name: s.name, seq: savedCounter(this, s.seq),
       files: s.files.map((f) => ({ hash: f.hash, name: f.name, size: f.size, pages: f.pages })),
       sheets: s.sheets,
       ...(s.areas?.length ? { areas: s.areas.map((a) => ({ id: a.id, name: a.name, ...(a.alt ? { alt: a.alt } : {}) })) } : {}),
@@ -696,10 +790,17 @@ export class Takeoff {
       ...(s.bids?.length ? { bids: s.bids.map((b) => ({ ...b, excl: b.excl.slice() })) } : {}),
       ...(s.awards?.length ? { awards: s.awards.map((a) => ({ pkg: a.pkg, bid: a.bid })) } : {}),
       ...(s.bidreqs?.length ? { bidreqs: s.bidreqs.map((r) => ({ ...r })) } : {}),
+      ...(s.qchg ? { qchg: s.qchg } : {}),   // MW.354: the quantities before the last revision move (optional key, older builds ignore it)
+      ...(s.signoff ? { signoff: { ...s.signoff } } : {}),   // 0.10 BK.62: the estimate's sign-off (optional key, older builds ignore it)
+      ...(s.handover ? { handover: handoverOut(s.handover) } : {}),   // MW.446: sealed hand-over record; an older build ignores the key and opens an ordinary takeoff
+      ...(s.copyOf ? { copyOf: { by: s.copyOf.by, at: s.copyOf.at } } : {}),   // MW.446: a working copy names the handover it came from
+      ...(s.reviewed && Object.keys(s.reviewed).length ? { reviewed: s.reviewed } : {}),   // MW.446: marks seen while checking (id → print of the mark's figures)
+      ...(s.method?.id ? { method: { id: s.method.id, name: s.method.name, ...(s.method.file ? { file: s.method.file } : {}) } } : {}),   // 0.10 BK.42: the measurement method (optional key)
       ...(s.carbon ? { carbon: writeCarbon(s.carbon) } : {}),                        // 0.8 EG.14: optional key, older builds ignore it
       ...(s.calcs ? { calcs: s.calcs } : {}),                                        // 0.8 EG.18 (shell calc sheets) and EG.34 (design reasons): the shell modules' own JSON, kept as they save it
       ...(s.reasons ? { reasons: s.reasons } : {}),
       ...(s.docinfo ? { docinfo: s.docinfo } : {}),                                  // 0.9 DI.1: the drawing details (docinfo.js), the module's own JSON
+      ...(s.issuelog ? { issuelog: s.issuelog } : {}),                              // 0.10 BK.48: the shared issue history (issues-takeoff.js, issuelog/history.js cleans it); optional key
       ...(s.supply ? { supply: writeSupply(s.supply) } : {}),                       // 0.8 EG.51: optional key, older builds ignore it
       ...(s.problems?.accepted?.length ? { problems: { accepted: s.problems.accepted.map((a) => ({ ...a })) } } : {}),   // 0.8 EG.51: Problems the person accepted (shell's ⚠ panel)
       ...(s.learn ? { learn: writeLearn(s.learn, s) } : {}),                        // 0.8 SU.811: optional key, older builds ignore it
@@ -712,6 +813,7 @@ export class Takeoff {
     const r = readProject(json);
     if (!r.ok) return r;
     this.state = r.state;
+    dropBlocks(this);   // 0.11 DC.27: the opener takes a new block (takeIdBlock)
     this.undoStack = []; this.redoStack = [];
     this.version++; this.savedVersion = this.version;
     this.emit('load');
@@ -756,7 +858,15 @@ export function normalItem(f) {
     ...(csiOk(f.csi) ? { csi: f.csi } : {}),                          // a CSI MasterFormat number (0.5 TK.4: the estimate by division)
     ...(type === 'area' && f.backout === true ? { backout: true, backoutOf: [...new Set((Array.isArray(f.backoutOf) ? f.backoutOf : []).filter((x) => typeof x === 'string' && x !== String(f.id)).slice(0, LIMITS.items))] } : {}),
     ...(type === 'fixed' ? fixedFields(f) : {}),
+    ...(typeof f.note === 'string' && str(f.note, 400) ? { note: str(f.note, 400) } : {}),            // 0.12: a free note on the item (the designators of a parts list)
+    ...(type === 'count' ? givenFields(f) : {}),
   };
+}
+/** A count item whose count came from a file with no marks (0.12 CL): `given` (whole number ≥ 0) and where it came from. Marks added later count on top. */
+function givenFields(f) {
+  if (!(Number.isInteger(f.given) && f.given >= 0 && f.given <= LIMITS.qty)) return {};
+  const g = cleanOrigin(f.origin);
+  return { given: f.given, ...(g ? { origin: g } : {}) };
 }
 /** A typed quantity's own fields (0.6 TK.5+): qty ≥ 0, a bid area id, where it came from. */
 function fixedFields(f) {
@@ -790,6 +900,18 @@ export function normalComponent(f) {
   };
 }
 
+/**
+ * 0.11 DC.27: Save for an older version (0.10 and before): the project file (toJSON) with every id above 1e9 numbered again from
+ * the lowest free number and every reference rewritten (history/ids.js narrowIds), seq the highest id (those builds clamp seq at
+ * 1e9), no formatVersion. Throws when the ids do not fit. → a new object.
+ */
+export function olderCopy(file) {
+  const { obj } = narrowIds(file, { limit: TAKEOFF_LIMIT });
+  delete obj.formatVersion;
+  obj.seq = Math.max(Number.isInteger(file.seq) && file.seq <= TAKEOFF_LIMIT ? file.seq : 0, maxOf(idNumbers(obj)));
+  return obj;
+}
+
 /** Validate + normalise a project file. → { ok, state, warnings } | { ok: false, error } */
 export function readProject(json) {
   const fail = (e) => ({ ok: false, error: e });
@@ -799,7 +921,8 @@ export function readProject(json) {
   const warnings = [];
   const state = emptyState();
   state.name = str(json.name) || 'Takeoff';
-  state.seq = int(json.seq, 0, 1e9);
+  state.seq = int(json.seq, 0, Number.MAX_SAFE_INTEGER);   // 0.11 DC.27: was 1e9; session tags go up to 2^53
+  { const m = readMethod(json.method); if (m) state.method = m; }   // 0.10 BK.42: optional key, older builds ignore it
   const finite = (n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) < 1e7;
   const ptsOk = (a, min) => Array.isArray(a) && a.length >= min && a.length <= LIMITS.points && a.every((p) => Array.isArray(p) && (p.length === 2 || (p.length === 3 && finite(p[2]) && Math.abs(p[2]) <= 1000)) && finite(p[0]) && finite(p[1]));
 
@@ -856,6 +979,7 @@ export function readProject(json) {
     const v = json[k];
     if (v && typeof v === 'object' && !Array.isArray(v) && v.format === 'cadcraft-' + k && JSON.stringify(v).length <= 2e6) state[k] = JSON.parse(JSON.stringify(v));
   }
+  if (json.issuelog && typeof json.issuelog === 'object' && json.issuelog.format === 'cadcraft-issues' && JSON.stringify(json.issuelog).length <= 8e6) state.issuelog = JSON.parse(JSON.stringify(json.issuelog));   // 0.10 BK.48
   const su = readSupply(json.supply);                                                // 0.8 EG.51 (supply.js)
   if (su) state.supply = su;
   if (Array.isArray(json.problems?.accepted)) { const acc = json.problems.accepted.filter((a) => a && typeof a === 'object' && typeof a.id === 'string' && a.id.length <= 300).slice(0, 500).map((a) => ({ ...a })); if (acc.length) state.problems = { accepted: acc }; }
@@ -881,6 +1005,23 @@ export function readProject(json) {
   // keep ids unique going forward
   const maxN = Math.max(0, ...[...ids, ...mids, ...state.areas.map((a) => a.id), ...(state.groups || []).map((g) => g.id), ...(state.notes || []).map((n) => n.id), ...(state.bids || []).map((b) => b.id), ...state.items.flatMap((i) => i.components.map((c) => c.id))].map((id) => parseInt(String(id).slice(1), 10) || 0));
   state.seq = Math.max(state.seq, maxN);
+  { const qc = cleanQchg(json.qchg); if (qc) state.qchg = qc; }   // MW.354 (untrusted)
+  { // 0.10 BK.62: a sign-off is read only when the estimate in the file is the one that was signed
+    const so = cleanSignoff(json.signoff);
+    if (so) { state.signoff = so; if (!signoffHolds(state)) { delete state.signoff; warnings.push(t('file.warn.signoff', { by: so.by })); } }
+  }
+  { // MW.446: marks seen, the handover (read only; the seal says whether the figures are still the signed ones), the working copy's origin
+    const seen = {};
+    if (json.reviewed && typeof json.reviewed === 'object' && !Array.isArray(json.reviewed)) for (const [id, sig] of Object.entries(json.reviewed).slice(0, LIMITS.marks)) if (typeof sig === 'string' && sig.length <= 16 && state.marks.some((m) => m.id === id)) seen[id] = sig;
+    if (Object.keys(seen).length) state.reviewed = seen;
+    const h = cleanHandover(json.handover);
+    if (h) {
+      const est = baseEstimate(state);
+      state.handover = { ...h, sealOk: h.seal === h.signoff.print && holds(h.signoff, estimateLines(est), est.total) };
+    }
+    const c = json.copyOf;
+    if (!h && c && typeof c === 'object' && typeof c.by === 'string' && !Number.isNaN(Date.parse(c.at))) state.copyOf = { by: str(c.by, 120), at: new Date(Date.parse(c.at)).toISOString() };
+  }
   return { ok: true, state, warnings };
 }
 
@@ -892,7 +1033,7 @@ export function readProject(json) {
  * (T15): runs measure their rake / hip segments along the slope, areas their sloped surface. Plan values are kept
  * (planFt, planSqft, segmentsFt in plan; slopedFt per segment) and the factor an area used.
  */
-export function measureMark(m, ftPerUnit, it = null) {
+export function measureMark(m, ftPerUnit, it = null, rule = null) {
   if (m.kind === 'count') return { count: 1 };
   if (it && it.type !== m.kind) it = null;                 // a second condition's mark (T8): the item's pitch is not its own
   if (!(ftPerUnit > 0)) return null;
@@ -904,7 +1045,15 @@ export function measureMark(m, ftPerUnit, it = null) {
     const ded = new Set(m.deducts || []);
     let len = 0, cut = 0, plan = 0;
     sloped.forEach((d, i) => { if (ded.has(i)) cut += d; else { len += d; plan += segs[i]; } });
-    return { lengthFt: len, grossFt: len + cut, deductFt: cut, planFt: plan, segmentsFt: segs, slopedFt: sloped, slopes: kinds, deducts: [...ded] };
+    // 0.10 BK.11: the openings in this wall run (wallArea deducts them). BK.42: under a measurement method (`rule`, wallRule(state)) an
+    // opening not above the method's smallest size stays in, and what the junctions take off the face is counted
+    let openSqft = 0, openN = 0, openKeptSqft = 0;
+    for (const o of m.opens || []) { const a = o[0] * o[1]; if (rule && !deducts(a, rule)) openKeptSqft += a; else { openSqft += a; openN++; } }
+    const juncSqft = rule && m.junc ? (rule.junction === 'face' ? m.junc[0] : rule.junction === 'overlap' ? m.junc[1] : 0) : 0;
+    // The opening head (T5, item.headFt): the wall left above a deducted segment (a doorway drawn in the run) is real wall, so its area
+    // (the deducted length x (wall height - head)) belongs in the wall area, the same face the 3D view builds there.
+    const headSqft = it?.type === 'linear' && it.headFt > 0 && it.headFt < it.heightFt ? cut * (it.heightFt - it.headFt) : 0;
+    return { lengthFt: len, grossFt: len + cut, deductFt: cut, planFt: plan, segmentsFt: segs, slopedFt: sloped, slopes: kinds, deducts: [...ded], openSqft, openN, openKeptSqft, juncSqft, headSqft };
   }
   const a = areaWithHoles(m.pts, m.holes);
   const k2 = ftPerUnit * ftPerUnit, f = slopeFactor(pitch);
@@ -925,14 +1074,16 @@ export function segSlope(m, it, i) {
 export function quantities(state, { area, exclude } = {}) {
   const out = new Map();
   for (const it of state.items) {
-    const q = { item: it, lengthFt: 0, areaSqft: 0, perimeterFt: 0, count: 0, marks: 0, unscaled: 0, backoutSqft: 0, bySheet: new Map() };
+    const q = { item: it, lengthFt: 0, areaSqft: 0, perimeterFt: 0, count: 0, marks: 0, unscaled: 0, backoutSqft: 0, openSqft: 0, juncSqft: 0, headSqft: 0, bySheet: new Map() };
     if (it.type === 'fixed') {                             // a typed quantity (TK.5+): in its bid area like a mark would be
       const a = it.area || null;
       q.fixed = (area !== undefined && a !== area) || (exclude && a && exclude.has(a)) ? 0 : it.qty || 0;
     }
+    if (it.type === 'count' && it.given !== undefined) q.count = area !== undefined && area !== null ? 0 : it.given;   // 0.12: a count from a file (no bid area), marks add on top
     out.set(it.id, q);
   }
   const bo = backouts(state);
+  const rule = wallRule(state);   // 0.10 BK.42: the takeoff's measurement method (null = the default)
   const rep = new Map((state.groups || []).map((g) => [g.id, g.repeat]));
   for (const m of state.marks) {
     if (area !== undefined && (m.area || null) !== area) continue;      // one bid area (null: the marks in none)
@@ -941,10 +1092,10 @@ export function quantities(state, { area, exclude } = {}) {
     if (!q) continue;
     q.marks++;
     const sc = state.sheets[m.sheet]?.scale;
-    const r = measureMark(m, sc?.ftPerUnit, q.item);
+    const r = measureMark(m, sc?.ftPerUnit, q.item, rule);
     if (!r) { q.unscaled++; continue; }
     let s = q.bySheet.get(m.sheet);
-    if (!s) q.bySheet.set(m.sheet, (s = { lengthFt: 0, areaSqft: 0, perimeterFt: 0, count: 0, marks: 0 }));
+    if (!s) q.bySheet.set(m.sheet, (s = { lengthFt: 0, areaSqft: 0, perimeterFt: 0, count: 0, marks: 0, openSqft: 0, juncSqft: 0, headSqft: 0 }));
     s.marks++;
     const k = rep.get(m.group) || 1;                       // a typical group's mark (T16) counts `repeat` times
     if (m.kind !== q.item.type) {                          // a second condition (T8): its own totals, measured plainly
@@ -954,7 +1105,7 @@ export function quantities(state, { area, exclude } = {}) {
       continue;
     }
     if (m.kind === 'count') { q.count += k; s.count += k; }
-    else if (m.kind === 'linear') { q.lengthFt += r.lengthFt * k; s.lengthFt += r.lengthFt * k; q.count += k; s.count += k; }
+    else if (m.kind === 'linear') { q.lengthFt += r.lengthFt * k; s.lengthFt += r.lengthFt * k; q.count += k; s.count += k; q.openSqft += (r.openSqft || 0) * k; s.openSqft += (r.openSqft || 0) * k; q.juncSqft += (r.juncSqft || 0) * k; s.juncSqft += (r.juncSqft || 0) * k; q.headSqft += (r.headSqft || 0) * k; s.headSqft += (r.headSqft || 0) * k; }
     else {
       const cut = bo.cut(m, sc.ftPerUnit) * r.factor;     // back-outs (T14) that cover part of it, on the slope (T15)
       const a = Math.max(0, r.areaSqft - cut);
@@ -1000,11 +1151,51 @@ export function backouts(state) {
   };
 }
 
+/**
+ * A linear item's wall area in square feet, by the one stated rule (0.10 BK.11; quantities/rules.js 'wall.side', the function BimCraft's
+ * schedules and IFC quantities use): gross = the counted run × the item's height, deductions = the openings its marks carry (`opens`),
+ * net = gross less deductions. → { gross, deductions, net }; all 0 without a height.
+ */
+export function wallArea(it, t) {
+  const head = t?.headSqft > 0 ? t.headSqft : 0;   // the wall above the opening head of every deducted segment: part of the gross, so of the net
+  const w = wallSide({ length: t?.lengthFt || 0, height: it?.type === 'linear' ? it.heightFt || 0 : 0, ...(head ? { gross: (t?.lengthFt || 0) * (it?.heightFt || 0) + head } : {}), openings: [{ area: t?.openSqft || 0 }], ...(t?.juncSqft > 0 ? { cut: t.juncSqft } : {}) });
+  return head ? { ...w, head } : w;
+}
+/**
+ * 0.10 BK.42 (bk-measure-10): the measurement method a takeoff carries. state.method = { id, name, file? } (file: an office's own
+ * pack, validated). BimCraft's hand-over sets it from the project; a takeoff without one is measured by the CadCraft default.
+ *   methodOf(state) → { method, missing }   the pack in force (never null); missing: the id is not known here, the default is used
+ *   wallRule(state) → methods.js methodRule for a wall face in square feet, or null under the default
+ *   methodNote(state, tr) → "Measurement method: … Unchecked by a quantity surveyor." or '' under the default
+ *   readMethod(raw) → the clean { id, name, file? } of an untrusted file, or null
+ */
+const SQFT = Object.freeze({ m2: 1 / 0.09290304, mm: 1 / 304.8 });
+export function readMethod(raw) {
+  if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,79}$/.test(raw.id)) return null;
+  const out = { id: raw.id, name: String(raw.name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120) };
+  if (raw.file) { const r = cleanMethod(raw.file); if (r.method && r.method.id === raw.id && !builtinMethods().some((m) => m.id === raw.id)) out.file = r.method; }
+  return out;
+}
+export function methodOf(state) {
+  const s = state?.method;
+  if (!s || !s.id) return { method: defaultMethod(), missing: false };
+  const m = findMethod(s.id, s.file ? [s.file] : []);
+  return m ? { method: m, missing: false } : { method: defaultMethod(), missing: true };
+}
+export function wallRule(state) {
+  const { method } = methodOf(state);
+  return isDefault(method) ? null : methodRule(method, 'wall.side', SQFT);
+}
+export function methodNote(state, tr = undefined) {
+  const { method, missing } = methodOf(state);
+  if (missing) return t('qty.method.missing', { id: state.method.id });
+  return isDefault(method) ? '' : methodLine(method, tr || ((key, params) => t('qty.m.' + key, params)));
+}
 /** Formula variables for an item's totals (or one sheet's), in the item's own units. */
 export function itemVars(it, t) {
   const lu = lengthUnitOf(it.unit);
   if (it.type === 'linear') {
-    return { L: ftTo(t.lengthFt, lu), H: ftTo(it.heightFt, lu), A: sqftTo(t.lengthFt * it.heightFt, areaUnitOf(it.unit)), N: t.count };
+    return { L: ftTo(t.lengthFt, lu), H: ftTo(it.heightFt, lu), A: sqftTo(wallArea(it, t).net, areaUnitOf(it.unit)), N: t.count };   // A: the NET wall area
   }
   if (it.type === 'area') return { A: sqftTo(t.areaSqft, it.unit), P: ftTo(t.perimeterFt, lu), H: ftTo(it.heightFt, lu), N: t.count };
   if (it.type === 'fixed') return { Q: t.fixed ?? it.qty ?? 0 };
@@ -1038,9 +1229,14 @@ export function estimate(state, q = quantities(state)) {
     row.unscaled = t.unscaled;
     row.marks = t.marks - Object.values(t.conds || {}).reduce((n, c) => n + c.marks, 0);
     if (t.backoutSqft > 0) row.backout = { value: sqftTo(t.backoutSqft, it.unit), unit: UNITS[it.unit].label };
-    if (it.type === 'linear' && it.heightFt > 0) row.wallArea = { value: vars.A, unit: areaUnitOf(it.unit) };
+    if (it.type === 'linear' && it.heightFt > 0) {
+      const wa = wallArea(it, t), au = areaUnitOf(it.unit);
+      row.wallArea = { value: vars.A, unit: au, ...(wa.deductions > 0 ? { gross: sqftTo(wa.gross, au), deductions: sqftTo(wa.deductions, au) } : {}), ...(wa.junctions > 0 ? { junctions: sqftTo(wa.junctions, au) } : {}), ...(wa.head > 0 ? { head: sqftTo(wa.head, au) } : {}) };   // 0.10 BK.11: net, and what was taken out; BK.42: what the junctions took off the gross
+    }
     if (it.type === 'area') row.perimeter = { value: vars.P, unit: lengthUnitOf(it.unit) === 'm' ? 'm' : 'LF' };
     if (it.type === 'fixed' && it.origin) row.origin = it.origin;
+    if (it.type === 'count' && it.given !== undefined) { row.given = it.given; if (it.origin) row.origin = it.origin; }
+    if (it.note) row.note = it.note;
     unscaled += t.unscaled;
     rows.push(row);
     mat += row.matExt; lab += row.labExt;
@@ -1064,8 +1260,67 @@ export function estimate(state, q = quantities(state)) {
       rows.push(cr);
     }
   }
-  return { rows, matTotal: mat, labTotal: lab, total: mat + lab, errors, unscaled, incomplete: errors > 0 || unscaled > 0, hours, workerHours, days: hours / CREW_DAY };
+  const noRate = flagNoRate(rows);   // 0.10 BK.62: lines with a quantity and no rate at all
+  return { rows, matTotal: mat, labTotal: lab, total: mat + lab, errors, unscaled, incomplete: errors > 0 || unscaled > 0, hours, workerHours, days: hours / CREW_DAY, noRate };
 }
+
+/**
+ * 0.10 BK.62: the lines that have a quantity and no rate. A line is priced when it has a material or a labor rate; an item with
+ * none of its own is still priced when one of its components or second conditions is (an assembly is priced through its parts).
+ * Sets `noRate` on those rows and returns how many. A formula error or a subcontract line is not a missing rate.
+ */
+export function flagNoRate(rows) {
+  const has = (r) => (r.mat || 0) !== 0 || (r.lab || 0) !== 0 || !!r.crew;
+  const pricedParts = new Set(rows.filter((r) => (r.kind === 'component' || r.kind === 'condition') && !r.error && has(r)).map((r) => r.itemId));
+  let n = 0;
+  for (const r of rows) {
+    delete r.noRate;
+    if (r.error || r.kind === 'subcontract' || r.awarded || !(r.qty > 0) || has(r)) continue;
+    if (r.kind === 'item' && pricedParts.has(r.itemId)) continue;
+    r.noRate = true; n++;
+  }
+  return n;
+}
+/** The rows with no rate, as the assistant tools and the sign-off dialog list them. */
+export const missingRates = (est) => est.rows.filter((r) => r.noRate).map((r) => ({ kind: r.kind, itemId: r.itemId, ...(r.compId ? { compId: r.compId } : {}), ...(r.cond ? { cond: r.cond } : {}), name: r.name, unit: r.unit, qty: r.qty }));
+/** The figures of an estimate that a sign-off covers (tables/signoff.js): one line per row, in order. */
+export const estimateLines = (est) => est.rows.map((r) => ({ key: r.kind + ':' + (r.itemId || r.pkg || '') + ':' + (r.compId || r.cond || ''), name: r.name, qty: r.error ? 0 : r.qty, unit: r.unit, waste: r.waste, mat: r.mat, lab: r.lab, total: r.error ? 0 : r.total }));
+// ---- MW.446: hand over ----
+export const HANDOVER_FORMAT = 'cc-handover';
+/** A print of one mark's figures (item, points, holes, cut-outs): a mark whose print changed is unseen again. */
+export function markSig(m) {
+  const text = JSON.stringify([m.item, m.kind, m.pts, m.holes || [], m.deducts || [], m.opens || [], m.pitch ?? null, m.slopes || null]);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, '0');
+}
+/** The marks, the ones seen, the lines with no rate, the pages (of the open plans) with no marks. `model` (optional) says which marks were seen. */
+export function reviewCounts(state, model = null) {
+  const seen = (m) => state.reviewed?.[m.id] === markSig(m);
+  const est = baseEstimate(state);
+  const withMarks = new Set(state.marks.map((m) => m.sheet));
+  let pages = 0, empty = 0;
+  for (const f of state.files) for (let i = 0; i < (f.pages || 0); i++) { pages++; if (!withMarks.has(sheetKey(f.hash, i))) empty++; }
+  return { marks: state.marks.length, seen: state.marks.filter(seen).length, noRate: missingRates(est).length, pages, emptyPages: empty };
+}
+const handoverOut = (h) => ({ format: h.format, version: h.version, by: h.by, ...(h.role ? { role: h.role } : {}), at: h.at, signoff: { ...h.signoff }, review: { ...h.review }, seal: h.seal });
+/** A handover member of an untrusted file → a clean record, or null. */
+export function cleanHandover(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || raw.format !== HANDOVER_FORMAT || raw.version !== 1) return null;
+  const so = cleanSignoff(raw.signoff);
+  if (!so || typeof raw.seal !== 'string' || !/^[0-9a-f]{16}$/.test(raw.seal) || Number.isNaN(Date.parse(raw.at))) return null;
+  const n = (v) => (Number.isInteger(v) && v >= 0 && v < 1e7 ? v : 0);
+  const r = raw.review && typeof raw.review === 'object' ? raw.review : {};
+  return { format: HANDOVER_FORMAT, version: 1, by: str(raw.by, 120) || so.by, ...(str(raw.role, 80) ? { role: str(raw.role, 80) } : {}), at: new Date(Date.parse(raw.at)).toISOString(), signoff: so, seal: raw.seal,
+    review: { marks: n(r.marks), seen: n(r.seen), noRate: n(r.noRate), pages: n(r.pages), emptyPages: n(r.emptyPages) } };
+}
+/** Is the estimate still the one that was signed? */
+export function signoffHolds(state) {
+  if (!state.signoff) return false;
+  const est = baseEstimate(state);
+  return holds(state.signoff, estimateLines(est), est.total);
+}
+
 
 /**
  * The estimate of each bid area (T12): [{ area: {id, name} | null (marks in no bid area), est }], in the
@@ -1076,7 +1331,7 @@ export function estimate(state, q = quantities(state)) {
 export function areaEstimates(state) {
   const out = [];
   const used = new Set(state.marks.map((m) => m.area || null));
-  for (const it of state.items) if (it.type === 'fixed' && it.qty > 0) used.add(it.area || null);   // typed quantities (TK.5+) too
+  for (const it of state.items) if ((it.type === 'fixed' && it.qty > 0) || it.given > 0) used.add(it.area || null);   // typed quantities (TK.5+) too
   for (const a of state.areas || []) if (used.has(a.id)) out.push({ area: a, est: estimate(state, quantities(state, { area: a.id })) });
   if (used.has(null) && (state.areas || []).length) out.push({ area: null, est: estimate(state, quantities(state, { area: null })) });
   return out;
@@ -1093,7 +1348,9 @@ export const addAlternates = (state) => new Set((state.areas || []).filter((a) =
 export function baseEstimate(state, { awards = true } = {}) {
   const ex = addAlternates(state);
   const est = estimate(state, ex.size ? quantities(state, { exclude: ex }) : quantities(state));
-  return awards ? applyAwards(state, est) : est;
+  const out = awards ? applyAwards(state, est) : est;
+  if (awards) out.noRate = flagNoRate(out.rows);   // 0.10 BK.62: a package given to a subcontractor is not a missing rate
+  return out;
 }
 
 /**
@@ -1106,7 +1363,7 @@ export function alternates(state) {
   for (const a of state.areas || []) {
     if (!a.alt) continue;
     const est = estimate(state, quantities(state, { area: a.id }));
-    const live = new Set(est.rows.filter((r) => (r.kind === 'item' || r.kind === 'condition') && (r.marks > 0 || (r.type === 'fixed' && r.qty > 0))).map((r) => r.itemId));
+    const live = new Set(est.rows.filter((r) => (r.kind === 'item' || r.kind === 'condition') && (r.marks > 0 || r.given > 0 || (r.type === 'fixed' && r.qty > 0))).map((r) => r.itemId));
     const rows = est.rows.filter((r) => live.has(r.itemId));
     const total = rows.reduce((n, r) => n + (r.error ? 0 : r.total), 0);
     out.push({ area: a, alt: a.alt, est: { ...est, rows, total, matTotal: rows.reduce((n, r) => n + (r.error ? 0 : r.matExt), 0), labTotal: rows.reduce((n, r) => n + (r.error ? 0 : r.labExt), 0) }, amount: a.alt === 'add' ? total : -total });

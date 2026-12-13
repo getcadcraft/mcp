@@ -297,8 +297,8 @@ export function install3d(def, opt, lookup) {
     c.print(['P', 'PA'].includes(v.option) ? t('cmd3d.view.projection', { label }) : v.option === 'E' ? t('cmd3d.view.extents_done', { label }) : t('cmd3d.view.view_done', { label }));
   }, { help: t('cmd3d.view.standard_3d_views_perspective') });
 
-  const VS_OPTS = [opt('S', t('opt.shaded')), opt('E', t('cmd3d.view.shaded_edges')), opt('H', t('cmd3d.view.hidden_line')), opt('W', t('opt.wireframe')), opt('X', t('opt.xray'))];
-  const VS_KEYS = { S: 'shaded', E: 'edges', H: 'hidden', W: 'wire', X: 'xray' };
+  const VS_OPTS = [opt('S', t('opt.shaded')), opt('E', t('cmd3d.view.shaded_edges')), opt('H', t('cmd3d.view.hidden_line')), opt('W', t('opt.wireframe')), opt('X', t('opt.xray')), opt('C', t('opt.concept'))];
+  const VS_KEYS = { S: 'shaded', E: 'edges', H: 'hidden', W: 'wire', X: 'xray', C: 'concept' };
   def('VSCURRENT', ['VS', 'SHADEMODE'], async (c) => {
     const ws = await need3d(c);
     if (!ws) return;
@@ -328,18 +328,21 @@ export function install3d(def, opt, lookup) {
     } catch (err) { c.print(err.message); }
   }
   def('UNION', ['UNI'], async (c) => {
+    if (await lookup('_UNION2D')?.fn(c)) return;   // ORS.13: on the 2D tab with regions in the drawing, 2D regions are joined (region2d-cmd.js)
     const ws = await need3d(c);
     if (!ws) return;
     const a = await pickSolids(c, ws, t('cmd.bool.what.union'));
     if (a) await runBoolean(c, 'union', a, []);
-  }, { help: () => t('cmd.bool.help.union') });
+  }, { help: () => t('region.bool.help.union') });   // ORS.13: the help line names the 2D path too
   def('INTERSECT', ['IN'], async (c) => {
+    if (await lookup('_INTERSECT2D')?.fn(c)) return;   // ORS.13: the 2D path, as in UNION
     const ws = await need3d(c);
     if (!ws) return;
     const a = await pickSolids(c, ws, t('cmd.bool.what.intersect'));
     if (a) await runBoolean(c, 'intersect', a, []);
-  }, { help: () => t('cmd.bool.help.intersect') });
+  }, { help: () => t('region.bool.help.intersect') });   // ORS.13
   def('SUBTRACT', ['SU'], async (c) => {
+    if (await lookup('_SUBTRACT2D')?.fn(c)) return;   // ORS.13: the 2D path, as in UNION
     const ws = await need3d(c);
     if (!ws) return;
     const a = await pickSolids(c, ws, t('cmd.bool.what.from'));
@@ -350,12 +353,18 @@ export function install3d(def, opt, lookup) {
     const keep = a.filter((x) => !b.includes(x));
     if (!keep.length) { c.print(t('cmd.bool.same')); return; }
     await runBoolean(c, 'subtract', keep, b);
-  }, { help: () => t('cmd.bool.help.subtract') });
+  }, { help: () => t('region.bool.help.subtract') });   // ORS.13
 
   // ---- files ----
   async function export3d(c, kind) {
     const m3 = c.doc.model3d;
-    if (m3.empty) { c.print(t('cmd3d.export3d.3d_model_empty_make')); return; }
+    // MW.88: the read-only solids from other programs go into STL, OBJ and GLB too, at the fineness chosen in Settings
+    let others = [];
+    if (c.doc.solids?.length && (kind === 'stl' || kind === 'obj' || kind === 'glb')) {
+      const [ex, cc] = await Promise.all([import('./acis-export.js'), import('./acis/index.js')]);
+      others = ex.solidTriangles(c.doc, cc, m3.k);
+    }
+    if (m3.empty && !others.length) { c.print(t('cmd3d.export3d.3d_model_empty_make')); return; }
     const io = await import('./m3d/io.js');
     const name = (c.doc.meta.name || 'Drawing1') + '.' + kind;
     let data, mime;
@@ -368,9 +377,11 @@ export function install3d(def, opt, lookup) {
       c.print(t('usd.done', { name, n: r.report.objects }));
       return;
     }
-    if (kind === 'glb') { data = io.exportGLB(m3); mime = 'model/gltf-binary'; }
-    else if (kind === 'obj') { data = io.exportOBJ(m3); mime = 'text/plain'; }
-    else { data = io.exportSTL(m3); mime = 'model/stl'; }
+    const ex2 = others.length ? await import('./acis-export.js') : null;
+    if (kind === 'glb') { data = io.exportGLB(m3); if (ex2) data = ex2.addToGLB(data, others); mime = 'model/gltf-binary'; }
+    else if (kind === 'obj') { data = io.exportOBJ(m3); if (ex2) data = ex2.addToOBJ(data, others); mime = 'text/plain'; }
+    else { data = io.exportSTL(m3); if (ex2) data = ex2.addToSTL(data, others); mime = 'model/stl'; }
+    if (ex2) c.print(t('ccacis.q.export', { n: ex2.countTriangles(others).toLocaleString('en-US') }));
     if (!c.host.saveBlob) { c.print(t('cmd3d.export3d.downloading_not_available_here')); return; }
     c.host.saveBlob(name, data, mime);
     c.print(t('cmd3d.export3d.saved_' + (kind === 'stl' ? 'stl' : kind === 'glb' ? 'glb' : 'obj'), { name }));
@@ -424,7 +435,7 @@ export function install3d(def, opt, lookup) {
   });
   wrap('SELECTALL', async (c, ws) => { c.print(t('cmd3d.edit3d.selected', { n: ws.selectAll() })); });
   wrap('DESELECT', async (c, ws) => { ws.clearSel(); });
-  for (const name of ['COPYCLIP', 'CUTCLIP', 'COPYBASE', 'PASTECLIP', 'PASTEORIG', 'DUPLICATE']) {
+  for (const name of ['COPYCLIP', 'CUTCLIP', 'COPYBASE', 'CUTBASE', 'PASTECLIP', 'PASTEORIG', 'DUPLICATE']) {
     wrap(name, async (c) => { c.print(t('cmd3d.edit3d.clipboard_2d', { name })); });
   }
 }

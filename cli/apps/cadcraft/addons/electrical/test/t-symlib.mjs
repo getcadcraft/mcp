@@ -51,7 +51,7 @@ for (const [label, d] of [['DXF R12', (() => { const x = new Doc(); x.load(readD
   ok(SL.unitScale(d.meta.units) === 25.4, label + ': the file says inches', d.meta.units);
   const coil = SL.convert(d.blocks.get('RELAY_COIL'), 'coil', { scale: 25.4, name: 'RELAY_COIL' });
   const lab = (tag) => coil.block.attdefs.find((a) => a.tag === tag)?.def;
-  ok(coil.pins.length === 2 && coil.pins[0].tag === 'P1' && Math.abs(coil.pins[0].y - 6.35) < 1e-6 && Math.abs(coil.pins[1].y + 6.35) < 1e-6 && lab('P1') === 'A1' && lab('P2') === 'A2', label + ': coil pins from its lead ends, in millimetres, named and labelled like ours (P1 = A1 top, P2 = A2 bottom)', JSON.stringify(coil.pins));
+  ok(coil.pins.length === 2 && coil.pins[0].tag === 'P1' && Math.abs(coil.pins[0].y - 6.35) < 1e-6 && Math.abs(coil.pins[1].y + 6.35) < 1e-6 && lab('P1') === 'A1' && lab('P2') === 'A2', label + ': coil pins from its lead ends, in millimeters, named and labeled like ours (P1 = A1 top, P2 = A2 bottom)', JSON.stringify(coil.pins));
   ok(coil.mapped.TAG1 === 'TAG' && coil.mapped.MFG === 'MFR' && coil.mapped.CAT === 'PART' && coil.kept.join() === 'RATING', label + ': attributes mapped (TAG1 → TAG, MFG → MFR, CAT → PART), others kept', JSON.stringify([coil.mapped, coil.kept]));
   const meta = S.readMeta(coil.block);
   ok(meta.sym === 'coil' && meta.role === 'coil' && meta.std === 'lib' && meta.lib === 'RELAY_COIL' && coil.block.name === 'EL_LIB_RELAY_COIL', label + ': an Electrical symbol (EL attribute: sym coil, std lib)');
@@ -94,7 +94,7 @@ for (const [label, d] of [['DXF R12', (() => { const x = new Doc(); x.load(readD
   ok(saved.length === 2 && saved.map((x) => x.key).sort().join() === 'coil,pushbutton.no', 'suggested types: the coil and the pushbutton are imported, the title box skipped', JSON.stringify(saved.map((x) => x.key)));
   ok(/2 symbols imported from third-party-library\.dwg \(1 skipped\)/.test(log.join('\n')), 'it says so', log.slice(-2).join(' | '));
   // placed like any symbol: tagged, with its maker and part
-  await type('ELSHEET', 'A3', 'Control');
+  await type('ELSHEET', 'A3', 'Control', '', '');
   const xp = (p) => Math.round((20 + 39 * (p - 0.5)) / 2.5) * 2.5;
   const coilNo = String(saved.findIndex((x) => x.key === 'coil') + 1);
   await type('ELSYMBOL', 'L', coilNo, `${xp(4)},150`);

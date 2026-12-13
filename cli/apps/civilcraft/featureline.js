@@ -20,11 +20,14 @@
  *   cadPolyline(f) → { pts, closed, xdata, arcsLeft } · featureFromCad(vertices, closed, xdata, units) → feature | null
  *       (DXF/DWG: the pieces + CADCRAFT extended data naming the arcs; see the section below)
  *
+ *   isConstruction(f) · withConstruction(f, on) → the line as a construction element or an ordinary line (0.13 FX.800)
  *   USES · FEATURE_DEFAULTS(units) · cleanFeature(obj, units) → feature | null (untrusted: the project file)
  *   stations(f) → [0, …] plan distance to each vertex (and the closing segment's end for a closed line: length n + 1)
  *   segments(f) → [{ i, j, len, chord, len3d, dz, grade, arc }]       grade null for a zero-length segment
  *   setElevation(f, i, z) · setGrade(f, i, grade) (segment i: the far vertex moves; the rest stay) · raise(f, dz)
  *   evenGrade(f, i, j) → vertices between i and j at one grade from z_i to z_j (along the plan length)
+ *   moveVertex(f, i, x, y) · insertVertex(f, i, u = 0.5) (on segment i, shape and grade kept) · removeVertex(f, i) → f | null
+ *   nearestOnFeature(f, x, y) → { i, u, x, y, z, d }   (0.10.1, suggestion #1970)
  *   fromSurface(f, surface, which = all) → { f, missing: [i] }   vertices off the surface keep their elevation
  *   offsetFeature(f, dist, { dz, slope }) → { f | null, problem }   a stepped offset: the line moved `dist` to its right
  *       (negative = left; mitred corners, refused when the result folds over itself) and raised by dz, or by dist × slope
@@ -32,6 +35,7 @@
  *   featureBreaklines(features, use) → [{ name, pts }]   the lines with that use, closed ones closed
  *   featureItem(f) → a grading item for project.gradeItems (closed design lines): { kind: 'feature', id, name, pts, z, cut,
  *       fill, daylight } — with daylight off its patch is the outline itself (region = the polygon, its edge a breakline)
+ *   breaklineItem(f) → a grading item for an OPEN design line: a breakline of the proposed surface (0.10.1 #1970)
  *   gradeLabel(g) → '+2.00%'
  *
  * In a profile view (0.5 WL.20), against an Alignment (alignment.js):
@@ -54,6 +58,8 @@ import { t } from './i18n.js';
 import { cleanLink } from './landscape/links.js';   // 0.8 LA.2 outputs (landscape-finish_PART_4): a feature line made from a line keeps its link
 
 export const USES = ['eg', 'design', 'off'];
+/** 0.14 FX.958: the kinds of linework the Drawing tab makes (drawing.js); a drawn shape is a construction feature line carrying one of these as `shape`. */
+export const SHAPES = ['line', 'polyline', 'arc', 'circle', 'rect'];
 export const MAX_VERTICES = 10000;
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
 
@@ -74,11 +80,15 @@ export function cleanFeature(o, units = 'ft') {
   // a bulge needs a segment with length after it (and none after the last vertex of an open line)
   pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length]; if (p.b && ((!closed && i === pts.length - 1) || !(segLen(p, q) > 1e-12))) delete p.b; });
   return {
-    id: /^f\d{1,9}$/.test(String(o.id)) ? String(o.id) : null,
+    id: /^f\d{1,16}$/.test(String(o.id)) ? String(o.id) : null,
     name: String(o.name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120) || t('toolbar.feature'),
     pts, closed,
-    use: USES.includes(o.use) ? o.use : d.use,
+    use: o.construction === true ? 'off' : USES.includes(o.use) ? o.use : d.use,   // 0.13 FX.800: a construction line is 'off' for every older build
+    ...(SHAPES.includes(o.shape) ? { shape: o.shape } : {}),   // 0.14 FX.958: drawn on the Drawing tab (older builds ignore it)
+    ...(o.construction === true ? { construction: true, ...(o.was === 'eg' || o.was === 'design' ? { was: o.was } : {}) } : {}),
     daylight: o.daylight === true,
+    ...(fin(o.stroke) && o.stroke >= 0 && o.stroke < 1e6 ? { stroke: o.stroke } : {}),   // 0.12 CV.5: stroking interval; absent = the default, 0 = off (older builds ignore it)
+    ...(typeof o.tag === 'string' && o.tag.trim() ? { tag: o.tag.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120) } : {}),   // 0.12 CV.6: free-text tag ("Pond 1")
     cut: fin(o.cut) && o.cut > 0 && o.cut < 1000 ? o.cut : d.cut,
     fill: fin(o.fill) && o.fill > 0 && o.fill < 1000 ? o.fill : d.fill,
     // 0.8 WL.26: the team's shared line this one came from or went to (team-lines.js); the project file keeps the link
@@ -89,6 +99,17 @@ export function cleanFeature(o, units = 'ft') {
 }
 
 const segLen = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
+
+/** 0.13 FX.800: a construction element (a control line, a shape or a target used for design): drawn dashed in its own colour, graded into nothing,
+ *  never a breakline of any terrain or filter result; still a clip shape, a template shape and a target. Stored as `construction: true` with
+ *  `use` 'off' (an older build draws it and grades nothing) and `was` = the use to put back. */
+export const isConstruction = (f) => !!f && f.construction === true;
+/** The line as a construction element (on) or as an ordinary line again (off, its earlier use back). Returns a new object. */
+export function withConstruction(f, on) {
+  const { construction, was, ...rest } = f;
+  if (on) return construction ? f : { ...rest, construction: true, ...(f.use === 'eg' || f.use === 'design' ? { was: f.use } : {}), use: 'off' };
+  return construction ? { ...rest, use: was === 'eg' || was === 'design' ? was : 'off' } : f;
+}
 
 // ---- arcs (0.6 WL.24) ----
 /** A usable bulge, else 0: finite, not zero, under 100 (a sweep short of a full circle). */
@@ -203,6 +224,56 @@ export function setGrade(f, i, grade) {
 }
 export function raise(f, dz) { return fin(dz) ? withPts(f, f.pts.map((p) => ({ ...p, z: p.z + dz }))) : f; }
 
+// ---- vertices added, removed and moved (0.10.1, suggestion #1970) ----
+/** Vertex i moved in plan to (x, y); its elevation and the arcs on either side (their bulges) stay. */
+export function moveVertex(f, i, x, y) {
+  if (!f.pts[i] || !fin(x) || !fin(y)) return f;
+  return withPts(f, f.pts.map((p, k) => (k === i ? { ...p, x, y } : p)));
+}
+/** A new vertex ON segment i (from vertex i to the next) at fraction u of its length (0 < u < 1): the line keeps its shape and
+ *  grade, an arc becomes two arcs of the same circle; the elevation is the segment's there. The same line when it cannot. */
+export function insertVertex(f, i, u = 0.5) {
+  const n = f.pts.length, m = f.closed ? n : n - 1;
+  if (!Number.isInteger(i) || i < 0 || i >= m || !(u > 1e-9) || !(u < 1 - 1e-9) || n >= MAX_VERTICES) return f;
+  const a = f.pts[i], b = f.pts[(i + 1) % n], A = arcOf(a, b, a.b);
+  if (!(segLen(a, b) > 1e-12)) return f;
+  const at = pointOnSeg(a, b, a.b, u), q = { x: at.x, y: at.y, z: a.z + (b.z - a.z) * u };
+  const first = { ...a };
+  if (A) { first.b = Math.tan((A.sweep * u) / 4); q.b = Math.tan((A.sweep * (1 - u)) / 4); }
+  const pts = f.pts.slice();
+  pts[i] = first;
+  pts.splice(i + 1, 0, q);
+  return withPts(f, pts);
+}
+/** Vertex i taken out: its two segments become one straight segment. null when the line would be left with too few
+ *  vertices (2 for an open line, 3 for a closed one). */
+export function removeVertex(f, i) {
+  const n = f.pts.length;
+  if (!f.pts[i] || n - 1 < (f.closed ? 3 : 2)) return null;
+  const pts = f.pts.map((p) => ({ ...p }));
+  const before = f.closed ? (i - 1 + n) % n : i - 1;
+  if (before >= 0) delete pts[before].b;   // the segment that ended here now runs straight to the next vertex
+  pts.splice(i, 1);
+  if (!f.closed && pts.length) delete pts[pts.length - 1].b;
+  return withPts(f, pts);
+}
+/** The place on the line closest to (x, y): { i (segment), u (0…1 along it), x, y, z, d } (arcs exactly), or null. */
+export function nearestOnFeature(f, x, y) {
+  let best = null;
+  for (const s of segments(f)) {
+    if (!(s.len > 1e-12)) continue;
+    const a = f.pts[s.i], b = f.pts[s.j];
+    let u;
+    if (s.arc) {
+      u = arcFrac(s.arc, Math.atan2(y - s.arc.cy, x - s.arc.cx));
+      if (u === null) u = Math.hypot(x - a.x, y - a.y) <= Math.hypot(x - b.x, y - b.y) ? 0 : 1;
+    } else u = Math.max(0, Math.min(1, ((x - a.x) * (b.x - a.x) + (y - a.y) * (b.y - a.y)) / (s.chord * s.chord)));
+    const p = pointOnSeg(a, b, a.b, u), d = Math.hypot(p.x - x, p.y - y);
+    if (!best || d < best.d) best = { i: s.i, u, x: p.x, y: p.y, z: a.z + s.dz * u, d };
+  }
+  return best;
+}
+
 export function evenGrade(f, i, j) {
   const n = f.pts.length;
   if (!(i >= 0 && j < n && j > i + 1)) return f;
@@ -265,9 +336,33 @@ export function offsetFeature(f, dist, { dz = null, slope = null } = {}) {
   return { f: { ...f, id: null, pts: out }, problem: null };
 }
 
-export function featureBreaklines(features, use) {
-  // arcs go in as short pieces within 0.01 of the true curve, z along the arc (0.6 WL.24)
-  return (features || []).filter((f) => f.use === use && f.pts.length >= 2).map((f) => ({ name: f.name, pts: flatten(f).map((p) => ({ x: p.x, y: p.y, z: p.z })), feature: f.id }));
+export function featureBreaklines(features, use, units = 'ft') {
+  // arcs go in as short pieces within 0.01 of the true curve, z along the arc (0.6 WL.24); straight segments are stroked (0.12 CV.5)
+  return (features || []).filter((f) => f.use === use && f.pts.length >= 2).map((f) => ({ name: f.name, pts: stroked(f, strokeOf(f, units)).map((p) => ({ x: p.x, y: p.y, z: p.z })), feature: f.id }));
+}
+
+// ---- stroking (0.12 CV.5, the tester's long thin triangles) ----
+/** The default stroking interval: 10 ft, or 3 m. */
+export const strokeDefault = (units = 'ft') => (units === 'm' ? 3 : 10);
+/** A line's stroking interval in project units: its own (0 = off), else `fallback`, else the default. */
+export const strokeOf = (f, units = 'ft', fallback = null) => (fin(f?.stroke) && f.stroke >= 0 ? f.stroke : fin(fallback) && fallback >= 0 ? fallback : strokeDefault(units));
+const MAX_STROKE_PER_SEG = 20000;
+/** The line's flat pieces with hidden vertices added along every STRAIGHT segment longer than `interval` (evenly, none further apart
+ *  than `interval`), z interpolated along the segment's grade. Used only to triangulate: they are never stored or shown. Arcs are
+ *  left as flatten made them. interval 0 / not a number = flatten itself. */
+export function stroked(f, interval) {
+  const flat = flatten(f);
+  if (!(interval > 0)) return flat;
+  const n = f.pts.length, out = [flat[0]];
+  for (let i = 1; i < flat.length; i++) {
+    const a = flat[i - 1], b = flat[i];
+    if (a.v >= 0 && b.v >= 0 && b.v === (a.v + 1) % n && !okBulge(f.pts[a.v].b)) {
+      const L = Math.hypot(b.x - a.x, b.y - a.y), k = Math.min(MAX_STROKE_PER_SEG, Math.ceil(L / interval - 1e-9));
+      for (let s = 1; s < k; s++) { const u = s / k; out.push({ x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, z: a.z + (b.z - a.z) * u, v: -1 }); }
+    }
+    out.push(b);
+  }
+  return out;
 }
 
 /** A closed design feature line as a grading item (grading.js gradedSurface): with daylight a sloped pad, without it the
@@ -283,6 +378,32 @@ export function featureItem(f) {
   };
 }
 
+/**
+ * 0.10.1 #1970: an OPEN design feature line as a breakline of the proposed surface (grading.js gradedSurface, an `overlay`
+ * item): the surface passes through the line at its elevations wherever it runs — inside a pad it shapes the pad's interior
+ * (a swale, a ridge, a ramp), outside it changes the ground beside it. Only the stretches lying on the surface are used.
+ * Closed lines and other uses → null (a closed design line is featureItem's).
+ */
+export function breaklineItem(f) {
+  if (f.use !== 'design' || f.closed || f.pts.length < 2) return null;
+  const flat = flatten(f).map((p) => ({ x: p.x, y: p.y, z: p.z }));
+  return {
+    id: f.id, kind: 'breakline', name: f.name, about: { kind: 'feature', id: f.id },
+    patch: (surf) => {
+      const runs = [];
+      let run = [], off = 0;
+      for (const p of flat) {
+        if (surf.elevationAt(p.x, p.y, 1e-6) === null) { off++; if (run.length >= 2) runs.push(run); run = []; continue; }
+        if (!run.length || Math.hypot(p.x - run[run.length - 1].x, p.y - run[run.length - 1].y) > 1e-9) run.push(p);
+      }
+      if (run.length >= 2) runs.push(run);
+      const info = { line: runs, off, inside: false };
+      if (!runs.length) return { overlay: true, problems: [t('fl.bl.off')], region: null, points: [], breaklines: [], info };
+      return { overlay: true, problems: [], region: null, points: [], breaklines: runs.map((pts) => ({ name: f.name, pts, feature: f.id })), info };
+    },
+  };
+}
+
 // ---- feature lines in DXF / DWG (0.6 WL.24) ----
 // A DXF/DWG 3D polyline cannot hold an arc, so a feature line is written as its pieces (within 0.01 of every arc, z along
 // the arc) and CivilCraft's own extended data (APPID CADCRAFT) says which runs of pieces were arcs:
@@ -295,7 +416,7 @@ export const CAD_MAX_ARCS = 500;   // extended data is at most 16 KB per object:
 export function cadPolyline(f) {
   const flat = flatten(f), pts = flat.map(({ x, y, z }) => ({ x, y, z }));
   if (f.closed && pts.length > 1) pts.pop();
-  const items = [[1000, CAD_TAG], [1000, String(f.name || '').slice(0, 120)], [1000, (USES.includes(f.use) ? f.use : 'eg') + '|' + (f.closed ? 1 : 0)]];
+  const items = [[1000, CAD_TAG], [1000, String(f.name || '').slice(0, 120)], [1000, (USES.includes(f.use) ? f.use : 'eg') + '|' + (f.closed ? 1 : 0) + (f.construction ? '|c' : '')]];
   let arcs = 0, left = 0;
   flat.forEach((p, k) => {
     if (p.v < 0 || !okBulge(f.pts[p.v].b) || k === flat.length - 1) return;
@@ -313,7 +434,7 @@ export function featureFromCad(vertices, closed, xdata, units = 'ft') {
   const it = xdata?.CADCRAFT;
   if (!Array.isArray(it) || it[0]?.[0] !== 1000 || it[0][1] !== CAD_TAG || !Array.isArray(vertices) || vertices.length < 2) return null;
   const name = it[1]?.[0] === 1000 ? String(it[1][1]) : '';
-  const [use, cl] = it[2]?.[0] === 1000 ? String(it[2][1]).split('|') : [];
+  const [use, cl, cons] = it[2]?.[0] === 1000 ? String(it[2][1]).split('|') : [];
   const arcs = new Map();
   for (let q = 3; q + 2 < it.length; q += 3) {
     const [k, m, b] = [it[q], it[q + 1], it[q + 2]].map((x) => (x?.[0] === 1040 ? Number(x[1]) : NaN));
@@ -326,7 +447,7 @@ export function featureFromCad(vertices, closed, xdata, units = 'ft') {
     if (a && k + a.m + 1 <= vertices.length) { p.b = a.b; pts.push(p); k += a.m; continue; }   // skip the arc's inner pieces
     pts.push(p);
   }
-  return cleanFeature({ name, pts, closed: cl === '1' || (cl === undefined && !!closed), use }, units);
+  return cleanFeature({ name, pts, closed: cl === '1' || (cl === undefined && !!closed), use, ...(cons === 'c' ? { construction: true } : {}) }, units);
 }
 
 export const gradeLabel = (g) => (fin(g) ? (g >= 0 ? '+' : '') + (g * 100).toFixed(2) + '%' : '—');
@@ -334,7 +455,7 @@ export const gradeLabel = (g) => (fin(g) ? (g >= 0 ? '+' : '') + (g * 100).toFix
 // ---- feature lines in a profile view (0.5 WL.20) ----
 const TAU = Math.PI * 2;
 /** Where plan segment a→b crosses one alignment element: [{ t (0…1 along the segment), sta }]. */
-function crossElement(e, a, b) {
+export function crossElement(e, a, b) {
   const out = [], dx = b.x - a.x, dy = b.y - a.y;
   if (e.type === 'line') {
     const ex = e.p1.x - e.p0.x, ey = e.p1.y - e.p0.y, den = dx * ey - dy * ex;
@@ -369,7 +490,7 @@ function arcFrac(A, th) {
   return Math.min(1, sw / S);
 }
 /** Where a feature line's ARC segment A crosses one alignment element: [{ t (0…1 along the arc), sta }] (0.6 WL.24). */
-function crossArcElement(e, A) {
+export function crossArcElement(e, A) {
   const out = [];
   if (e.type === 'line') {   // |p0 + w·d − C| = r
     const dx = e.p1.x - e.p0.x, dy = e.p1.y - e.p0.y, fx = e.p0.x - A.cx, fy = e.p0.y - A.cy;

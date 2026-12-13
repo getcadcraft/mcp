@@ -28,6 +28,33 @@ const ad = (tag, x, y, h, o = {}) => ({ tag, prompt: o.prompt || tag, def: o.def
 
 export const frameBlockName = (size) => 'EL_FRAME_' + (FRAMES[size] ? size : 'A3');
 
+/** MW.250: the sheet types we name; any other text is the person's own type. `cover` is the cover sheet ELREPORT makes. */
+export const SHEET_TYPES = ['circuit', 'panel', 'overview', 'layout', 'cover'];
+/** What a person typed → the key of a type we name (by key or by its name in the app's language), else their own words. */
+export function sheetTypeKey(v) {
+  const s = String(v ?? '').trim(), low = s.toLowerCase();
+  return SHEET_TYPES.find((k) => k === low || String(t('shtype.' + k)).toLowerCase() === low) || s;
+}
+export const sheetTypeName = (v) => (SHEET_TYPES.includes(v) ? t('shtype.' + v) : String(v ?? ''));
+
+/**
+ * Write a sheet's type and description on its frame insert (inside a change). The frame block gets the two invisible attribute
+ * definitions the first time one is set, so they save with the drawing; a drawing that never uses them is not changed.
+ * type or desc left undefined keeps what is there.
+ */
+export function setSheetInfo(doc, entity, map, { type, desc } = {}) {
+  const a = { ...(entity.attrs || {}) };
+  if (type !== undefined) a.SHTYPE = sheetTypeKey(type).slice(0, 80);
+  if (desc !== undefined) a.SHDESC = String(desc).trim().slice(0, 200);
+  if ((a.SHTYPE || '') === (entity.attrs?.SHTYPE || '') && (a.SHDESC || '') === (entity.attrs?.SHDESC || '')) return false;
+  const blk = doc.blocks.get(entity.block);
+  const have = new Set((blk?.attdefs || []).map((d) => d.tag));
+  const want = [['SHTYPE', t('prompt.sheet-type')], ['SHDESC', t('prompt.sheet-desc')]].filter(([tag]) => !have.has(tag)).map(([tag, prompt]) => ad(tag, 0, 0, 1, { invisible: true, prompt }));
+  if (blk && want.length) doc.defineBlock({ ...blk, attdefs: [...blk.attdefs.filter((d) => d.tag !== META_TAG), ...want, ...blk.attdefs.filter((d) => d.tag === META_TAG)] });
+  doc.update(entity.id, { ...entity, attrs: a }, map);
+  return true;
+}
+
 /** The frame block for a paper size: border, path columns numbered top and bottom, title block with attributes. */
 export function frameBlock(size = 'A3') {
   const f = FRAMES[size] || FRAMES.A3;
@@ -89,6 +116,17 @@ export function pathAt(grid, p) {
   if (q.x < grid.gx0 || q.x > grid.gx1) return 0;
   const colw = (grid.gx1 - grid.gx0) / grid.cols;
   return Math.min(grid.cols, Math.floor((q.x - grid.gx0) / colw) + 1);
+}
+
+/** The paths [first, last] a span from p0 to p1 covers on a frame (ends outside the grid count as the first or last path); the right end lying exactly on a column line stays in the path to its left. */
+export function pathSpan(grid, p0, p1) {
+  const col = (p, isEnd) => {
+    const q = apply(grid.inv, p.x, p.y), colw = (grid.gx1 - grid.gx0) / grid.cols;
+    const x = Math.max(grid.gx0, Math.min(grid.gx1, q.x)) - (isEnd ? 1e-6 : 0);
+    return Math.max(1, Math.min(grid.cols, Math.floor((x - grid.gx0) / colw) + 1));
+  };
+  const a = col(p0, false), b = col(p1, true);
+  return [Math.min(a, b), Math.max(a, b)];
 }
 
 export const inBox = (box, p, pad = 0) => p.x >= box[0] - pad && p.x <= box[2] + pad && p.y >= box[1] - pad && p.y <= box[3] + pad;

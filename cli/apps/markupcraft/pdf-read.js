@@ -4,7 +4,7 @@
  *
  * `openPdf(env, bytes, { fileId, name })` → a file record:
  *   { id, name, size, bytes (the original, untouched), doc (pdf.js document used for drawing),
- *     pages: [{ index, key, label, sheetNo, title, view, rotate, width, height, annotMode }], hasForm (fillable fields: form-ui.js),
+ *     pages: [{ index, key, label, sheetNo, title, view, rotate, width, height, userUnit, annotMode }], hasForm (fillable fields: form-ui.js),
  *     markups (editable, from annotations), calibrations {sheetKey: cal}, removeRefs (ids to drop on save), layers (K3),
  *     notes: [...] }
  * env = { pdfjs, pdfLib, docOptions } — the libraries are passed in (the page uses the vendored builds,
@@ -160,6 +160,9 @@ export function fromPrivate(json, a, sheet) {
     fontSize: Number.isFinite(style.fontSize) ? Math.max(2, Math.min(300, style.fontSize)) : undefined,
     textColor: /^#[0-9a-f]{6}$/i.test(style.textColor) ? style.textColor : undefined,
     bold: style.bold === true ? true : undefined,
+    italic: style.italic === true ? true : undefined,
+    face: style.face === 'times' || style.face === 'courier' ? style.face : undefined,   // FX.960: optional, anything else is cleaned away (Helvetica)
+    labelBack: style.labelBack === false ? false : undefined,
   };
   for (const k of Object.keys(clean)) if (clean[k] === undefined) delete clean[k];
   const mk = makeMarkup({
@@ -284,6 +287,8 @@ export function annotToMarkup(a, x, sheet, rot = 0) {
       const s = { ...style, fontSize: look.size, width: w, color: a.color && w > 0 ? color : look.color };
       if (s.color !== look.color) s.textColor = look.color;
       if (look.bold) s.bold = true;
+      if (look.italic) s.italic = true;
+      if (look.face && look.face !== 'helv') s.face = look.face;   // a file from another program keeps its Times or Courier (FX.960)
       const text = str(a.contentsObj);
       if (x.IT === 'FreeTextCallout' && Array.isArray(x.CL) && x.CL.length >= 4) {
         const cl = pairs(x.CL);
@@ -330,7 +335,7 @@ export async function openPdf(env, bytes, { fileId, name, onProgress, readText =
   try { const raw = custom instanceof Map ? custom.get(PRIVATE_RECORDS_KEY) : custom?.[PRIVATE_RECORDS_KEY]; records = unpackRecords(raw ? String(raw) : '', doc.numPages); } catch { records = []; }
   // the shell's calc sheets and design reasons (0.8 round 3): untrusted JSON, the modules clean it
   let shell = null;
-  try { const raw = custom instanceof Map ? custom.get(PRIVATE_SHELL_KEY) : custom?.[PRIVATE_SHELL_KEY]; const v = raw ? JSON.parse(String(raw)) : null; if (v && typeof v === 'object' && !Array.isArray(v)) shell = { calcs: v.calcs ?? null, reasons: v.reasons ?? null, docinfo: v.docinfo ?? null }; } catch { shell = null; }
+  try { const raw = custom instanceof Map ? custom.get(PRIVATE_SHELL_KEY) : custom?.[PRIVATE_SHELL_KEY]; const v = raw ? JSON.parse(String(raw)) : null; if (v && typeof v === 'object' && !Array.isArray(v)) shell = { calcs: v.calcs ?? null, reasons: v.reasons ?? null, docinfo: v.docinfo ?? null, issues: v.issues && typeof v.issues === 'object' ? v.issues : null }; } catch { shell = null; }
   // File › New (blank.js): the paper and grid of a blank set, so "Add a blank page" matches it
   const blank = blankInfo(custom instanceof Map ? custom.get(BLANK_KEY) : custom?.[BLANK_KEY]);
   const pages = [];
@@ -345,7 +350,7 @@ export async function openPdf(env, bytes, { fileId, name, onProgress, readText =
     const info = sheetInfo(labels?.[i], name, i, tb);
     const [x0, y0, x1, y1] = page.view;
     const rotate = ((page.rotate % 360) + 360) % 360;
-    pages.push({ index: i, key: fileId + ':' + i, ...info, tb, view: [x0, y0, x1, y1], rotate, width: x1 - x0, height: y1 - y0, annotMode: 'enable' });
+    pages.push({ index: i, key: fileId + ':' + i, ...info, tb, view: [x0, y0, x1, y1], rotate, width: x1 - x0, height: y1 - y0, userUnit: page.userUnit || 1, annotMode: 'enable' });
     // 'any': hidden review-state replies are needed too (hidden annotations never become markups)
     raw.push(await page.getAnnotations({ intent: 'any' }).catch(() => []));
     onProgress?.(i + 1, doc.numPages);
@@ -415,7 +420,7 @@ export async function openPdf(env, bytes, { fileId, name, onProgress, readText =
     record.replyCount++;
     const review = rp.model.toLowerCase() === 'review';
     const raw = rp.state.charAt(0).toUpperCase() + rp.state.slice(1).toLowerCase();
-    const st = STATUSES.includes(raw) ? raw : review && (raw === 'None' || raw === 'Cancelled') ? 'Open' : '';
+    const st = STATUSES.includes(raw) ? raw : review && (raw === 'None' || raw === 'Canceled') ? 'Open' : '';
     if (review && st && (!m.modified || !rp.date || rp.date >= m.modified || m.src?.subtype && !m.fromPrivate)) m.status = st;
     if (rp.nm && rp.nm === m.id + '-state') continue;   // the plain status note written for a markup with no thread
     const r = cleanReply({ id: rp.nm || undefined, author: rp.author, date: rp.date || m.modified, text: rp.text || (st ? statusText(st) : ''), kind: review && st ? 'status' : 'comment', status: st, photo: rp.photo });

@@ -19,6 +19,7 @@ import { BoxTree, boxesOf } from './bvh.js';
 import { faceTris, faceNormal } from './model.js';
 import { FL_HIDE, FL_SHARP } from './mesh.js';
 import { t } from "./i18n.js";
+import { boxContains } from './section-box.js';   // 0.14 MW.317
 
 /** Inference tips in the page's language (getters: read when asked for). */
 export const TIPS = Object.defineProperties({}, Object.fromEntries(['end', 'mid', 'center', 'guidept', 'origin', 'edge', 'guide', 'face', 'ground', 'plane', 'axis-x', 'axis-y', 'axis-z', 'parallel', 'perp', 'lock'].map((k) => [k, { get: () => t('m3d.tip.' + k.toLowerCase().replace(/[^a-z0-9]+/g, '_')), enumerable: true }])));
@@ -36,7 +37,8 @@ export const TIPS = Object.defineProperties({}, Object.fromEntries(['end', 'mid'
 export function sceneOf(model) {
   // the active section cut (0.4 M7): what lies on the side it cuts away cannot be snapped to or picked either
   const cut = model.activeCut ? model.activeCut() : null;
-  const keep = cut ? (p) => dot(sub(p, cut.p), cut.n) <= 1e-9 : null;
+  const box = model.activeBox ? model.activeBox() : null;   // 0.14 MW.317: the section box keeps what is inside it
+  const keep = box ? (p) => boxContains(box, p, 1e-6) : cut ? (p) => dot(sub(p, cut.p), cut.n) <= 1e-9 : null;
   const insts = [];
   // hidden things (0.4 M17) are left out: they cannot be snapped to, picked or window-selected
   (model.walkShown ? model.walkShown.bind(model) : model.walk.bind(model))((def, m, path) => {
@@ -220,6 +222,25 @@ class Scene {
     }
     return best;
   }
+  /** Every face a ray meets, one entry per face (its nearest point), nearest first: [{t, f, p}] (0.13 MW.12, clarify selection). */
+  hitAll(ray, filter) {
+    const best = new Map(), o = ray.o, d = ray.d;
+    for (const P of this.insts) {
+      const inv = P.inv, oL = apply(inv, o), dL = applyDir(inv, d), tri = P.L.tri;
+      P.L.ftree.ray(oL, dL, (i) => {
+        const t = rayTriA(oL, dL, tri, i * 9);
+        if (t === null) return false;
+        const f = P.face(P.L.triFace[i]);
+        if (!f || (filter && !filter(f))) return false;
+        const p = add(o, mul(d, t));
+        if (this.keep && !this.keep(p)) return false;
+        const k = f.path.join('/') + '|' + f.id, b = best.get(k);
+        if (!b || t < b.t) best.set(k, { t, f, p });
+        return false;
+      }, { t: Infinity });
+    }
+    return [...best.values()].sort((a, b) => a.t - b.t);
+  }
   /** Edges that may come within px pixels of the ray on screen: the rest cannot (a cone around the ray, wider with distance). */
   near(cam, ray, px) {
     const out = [], o = ray.o, d = ray.d;
@@ -270,6 +291,40 @@ function rayTriA(o, d, T, q) {
 }
 
 const startsWith = (path, pre) => pre.every((x, i) => path[i] === x);
+
+/**
+ * 0.14 MW.237, "Soft edges dashed": the soft and hidden edges of the open context, which pick() and the index leave out.
+ * `def` and `m` are the open context's definition and matrix. pickSoftEdge → {t: 'e', id} nearest the pointer (not behind a
+ * face) or null; softEdgesIn → those inside a window (or touching it, for a crossing window).
+ */
+export function pickSoftEdge(sc, cam, x, y, { def, m, path = [], radius = 7 }) {
+  const ray = cam.ray(x, y), vp = cam.viewProj();
+  const occ = faceHit(sc, ray, (f) => startsWith(f.path, path));
+  let best = null;
+  for (const [id, e] of def.edges) {
+    if (!e.soft && !e.hidden) continue;
+    const r = rayToSegment(ray.o, ray.d, apply(m, def.verts.get(e.a)), apply(m, def.verts.get(e.b)));
+    if (r.t < 0 || (sc.keep && !sc.keep(r.onSeg))) continue;
+    const s = cam.project(r.onSeg, vp);
+    if (!s) continue;
+    const d = Math.hypot(s[0] - x, s[1] - y);
+    if (d > radius || (best && d >= best.d)) continue;
+    if (occ && r.t > occ.t + Math.max(1e-4, occ.t * 1e-3)) continue;
+    best = { d, id };
+  }
+  return best ? { t: 'e', id: best.id } : null;
+}
+export function softEdgesIn(cam, rect, crossing, { def, m }) {
+  const vp = cam.viewProj(), out = [];
+  const x0 = Math.min(rect.x0, rect.x1), x1 = Math.max(rect.x0, rect.x1), y0 = Math.min(rect.y0, rect.y1), y1 = Math.max(rect.y0, rect.y1);
+  const inside = (s) => s && s[0] >= x0 && s[0] <= x1 && s[1] >= y0 && s[1] <= y1;
+  for (const [id, e] of def.edges) {
+    if (!e.soft && !e.hidden) continue;
+    const a = cam.project(apply(m, def.verts.get(e.a)), vp), b = cam.project(apply(m, def.verts.get(e.b)), vp);
+    if (a && b && (crossing ? segRect(a, b, x0, y0, x1, y1) : inside(a) && inside(b))) out.push({ t: 'e', id });
+  }
+  return out;
+}
 
 function faceHit(sc, ray, filter) {
   if (sc.hit) return sc.hit(ray, filter);
@@ -457,26 +512,46 @@ function horizontalOrFacing(cam, p) {
   return { n, d: dot(n, p) };
 }
 
-/** The thing a click selects inside the open context (`path`): {t: 'e'|'f'|'i'|'g', id, …} or null. */
-export function pick(sc, cam, x, y, { path = [], radius = 7 } = {}) {
+/**
+ * The thing a click selects inside the open context (`path`): {t: 'e'|'f'|'i'|'g'|'v', id, …} or null.
+ * `allow` (0.13 MW.10, the selection filter): null = as always; else a Set of 'f' (faces), 'e' (edges), 'v' (vertices), 'i' (objects:
+ * groups and components). What is not in it is passed over, so the pointer reaches the next thing behind it; but a face still hides an
+ * edge or a corner behind it. Vertices (only when 'v' is in the set) are the ends of edges: { t: 'v', id: 'x,y,z', p: [x, y, z] }.
+ */
+export function pick(sc, cam, x, y, { path = [], radius = 7, allow = null } = {}) {
   const ray = cam.ray(x, y), vp = cam.viewProj();
   const inCtx = (o) => startsWith(o.path, path);
   const asSel = (o, t) => (o.path.length > path.length ? { t: 'i', id: o.path[path.length] } : { t, id: o.id });
-  const hit = faceHit(sc, ray, inCtx);
+  const okKind = (o, t) => !allow || allow.has(o.path.length > path.length ? 'i' : t);
+  const occ = faceHit(sc, ray, inCtx);   // the nearest face of any kind: what hides an edge or a corner
+  const hit = allow ? faceHit(sc, ray, (f) => inCtx(f) && okKind(f, 'f')) : occ;
   let best = null;
   for (const e of nearEdges(sc, cam, ray, radius + 1)) {
     if (!inCtx(e) || e.soft) continue;
+    if (allow && allow.has('v') && e.path.length === path.length) {   // a corner of this edge close to the pointer wins over the edge
+      for (const q of [e.a, e.b]) {
+        const s = cam.project(q, vp);
+        if (!s) continue;
+        const d = Math.hypot(s[0] - x, s[1] - y), tq = dot(sub(q, ray.o), ray.d) / (dot(ray.d, ray.d) || 1);   // along the ray, in the units rayTri's t uses
+        if (d > radius || tq < 0 || (sc.keep && !sc.keep(q))) continue;
+        if (occ && tq > occ.t + Math.max(1e-4, occ.t * 1e-3)) continue;
+        if (!best || !best.v || d < best.d) best = { d, v: true, sel: { t: 'v', id: q.map((c) => +c.toFixed(6)).join(','), p: q.slice() } };
+      }
+    }
+    if (best && best.v) continue;
+    if (!okKind(e, 'e')) continue;
     const r = rayToSegment(ray.o, ray.d, e.a, e.b);
     if (r.t < 0 || (sc.keep && !sc.keep(r.onSeg))) continue;
     const s = cam.project(r.onSeg, vp);
     if (!s) continue;
     const d = Math.hypot(s[0] - x, s[1] - y);
     if (d > radius || (best && d >= best.d)) continue;
-    if (hit && r.t > hit.t + Math.max(1e-4, hit.t * 1e-3)) continue;
+    if (occ && r.t > occ.t + Math.max(1e-4, occ.t * 1e-3)) continue;
     best = { d, sel: asSel(e, 'e') };
   }
   if (best) return best.sel;
   if (hit) return asSel(hit.f, 'f');
+  if (allow) return null;   // guides are not faces, edges, corners or objects
   for (const [gid, g] of sc.guides || []) {
     const s = cam.project(g.kind === 'point' ? g.p : lineLine(ray.o, ray.d, g.p, g.d)?.p2 || g.p, vp);
     if (s && Math.hypot(s[0] - x, s[1] - y) <= radius) return { t: 'g', id: gid };
@@ -484,12 +559,57 @@ export function pick(sc, cam, x, y, { path = [], radius = 7 } = {}) {
   return null;
 }
 
+/**
+ * 0.13 MW.12 (clarify selection): everything under the pointer in the open context, nearest first: [{ sel, t, p? }], `sel` as pick()
+ * returns it ({t: 'f'|'e'|'v'|'i', id, …}). Where pick() takes the nearest, this lists every layer: each face the ray crosses, the
+ * edges and corners within `radius` pixels even when a face hides them, and the objects (groups) those faces belong to. `allow` is the
+ * selection filter's set ('f' 'e' 'v' 'i'); null (filter off) lists every kind.
+ */
+export function pickAll(sc, cam, x, y, { path = [], radius = 7, allow = null } = {}) {
+  const A = allow || new Set(['f', 'e', 'v', 'i']);
+  const ray = cam.ray(x, y), vp = cam.viewProj();
+  const inCtx = (o) => startsWith(o.path, path);
+  const deeper = (o) => o.path.length > path.length;
+  const out = [], seen = new Set();
+  const put = (sel, t, extra = {}) => { const k = sel.t + ':' + sel.id; if (seen.has(k)) return; seen.add(k); out.push({ sel, t, ...extra }); };
+  const eps = (t) => Math.max(1e-6, Math.abs(t) * 1e-6);
+  const faces = sc.hitAll ? sc.hitAll(ray, inCtx) : (sc.faces || []).filter(inCtx).flatMap((f) => { let b = null; for (const [a, bb, c] of f.tris) { const t = rayTri(ray.o, ray.d, a, bb, c); if (t !== null && (!b || t < b.t)) b = { t, f, p: add(ray.o, mul(ray.d, t)) }; } return b ? [b] : []; }).sort((a, b) => a.t - b.t);
+  for (const h of faces) {
+    if (deeper(h.f)) { if (A.has('i')) put({ t: 'i', id: h.f.path[path.length] }, h.t, { face: h.f }); }
+    else if (A.has('f')) put({ t: 'f', id: h.f.id }, h.t, { face: h.f });
+  }
+  for (const e of nearEdges(sc, cam, ray, radius + 1)) {
+    if (!inCtx(e) || e.soft) continue;
+    const own = !deeper(e);
+    if (own && A.has('v')) {
+      for (const q of [e.a, e.b]) {
+        const s = cam.project(q, vp);
+        if (!s || Math.hypot(s[0] - x, s[1] - y) > radius || (sc.keep && !sc.keep(q))) continue;
+        const tq = dot(sub(q, ray.o), ray.d) / (dot(ray.d, ray.d) || 1);
+        if (tq < 0) continue;
+        put({ t: 'v', id: q.map((c) => +c.toFixed(6)).join(','), p: q.slice() }, tq - eps(tq));
+      }
+    }
+    if (!(deeper(e) ? A.has('i') : A.has('e'))) continue;
+    const r = rayToSegment(ray.o, ray.d, e.a, e.b);
+    if (r.t < 0 || (sc.keep && !sc.keep(r.onSeg))) continue;
+    const s = cam.project(r.onSeg, vp);
+    if (!s || Math.hypot(s[0] - x, s[1] - y) > radius) continue;
+    put(deeper(e) ? { t: 'i', id: e.path[path.length] } : { t: 'e', id: e.id }, r.t - eps(r.t), own ? { edge: e } : {});
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+
 /** Window (left to right: wholly inside) or crossing (right to left: touching) selection. */
-export function pickWindow(sc, cam, rect, crossing, { path = [] } = {}) {
+export function pickWindow(sc, cam, rect, crossing, { path = [], allow = null } = {}) {
+  const found = pickWindowAll(sc, cam, rect, crossing, path, allow);
+  return allow ? found.filter((s) => allow.has(s.t)) : found;   // 0.13 MW.10: the selection filter keeps its kinds ('f', 'e', 'v', 'i')
+}
+function pickWindowAll(sc, cam, rect, crossing, path, allow) {
   const vp = cam.viewProj();
   const x0 = Math.min(rect.x0, rect.x1), x1 = Math.max(rect.x0, rect.x1), y0 = Math.min(rect.y0, rect.y1), y1 = Math.max(rect.y0, rect.y1);
   const inside = (s) => s && s[0] >= x0 && s[0] <= x1 && s[1] >= y0 && s[1] <= y1;
-  if (sc.insts && !sc.keep) return pickWindowTrees(sc, cam, vp, x0, y0, x1, y1, inside, crossing, path);
+  if (sc.insts && !sc.keep) return pickWindowTrees(sc, cam, vp, x0, y0, x1, y1, inside, crossing, path, allow);
   const segIn = (a, b) => {
     const A = cam.project(a, vp), B = cam.project(b, vp);
     if (!A || !B) return false;
@@ -508,6 +628,7 @@ export function pickWindow(sc, cam, rect, crossing, { path = [] } = {}) {
     const sel = deeper ? { t: 'i', id: e.path[path.length] } : { t: 'e', id: e.id };
     if (!deeper && e.soft) continue;
     put(sel.t + sel.id, sel, segIn(e.a, e.b));
+    if (allow && allow.has('v') && !deeper) for (const q of [e.a, e.b]) if (inside(cam.project(q, vp))) { const v = vertexSel(q); items.set('v' + v.id, { sel: v, all: true, any: true }); }
   }
   for (const f of sc.faces) {
     if (!startsWith(f.path, path)) continue;
@@ -535,7 +656,7 @@ export function pickWindow(sc, cam, rect, crossing, { path = [] } = {}) {
  * item, a placement) wholly inside the rectangle on screen is in; one wholly beside it, out; only what straddles the
  * rectangle's sides is measured item by item. A placement below the open context is one item (its top placement).
  */
-function pickWindowTrees(sc, cam, vp, x0, y0, x1, y1, inside, crossing, path) {
+function pickWindowTrees(sc, cam, vp, x0, y0, x1, y1, inside, crossing, path, allow) {
   const proj = (m, p) => cam.project(apply(m, p), vp);
   const segIn = (A, B) => (A && B ? (crossing ? segRect(A, B, x0, y0, x1, y1) : inside(A) && inside(B)) : false);
   // where a box (own space, under m) lands: 1 wholly inside, -1 wholly beside (and in front of the eye), 0 across a side
@@ -592,6 +713,7 @@ function pickWindowTrees(sc, cam, vp, x0, y0, x1, y1, inside, crossing, path) {
     L.etree.walk(test, (i) => {
       const le = L.edges[i];
       if (!le.soft && edgeHit(m, le)) out.set('e' + le.id, { sel: { t: 'e', id: le.id }, all: true, any: true });
+      if (allow && allow.has('v') && !le.soft) for (const q of [le.a, le.b]) { const w = apply(m, q); if (inside(cam.project(w, vp))) { const v = vertexSel(w); out.set('v' + v.id, { sel: v, all: true, any: true }); } }
     });
     L.ftree.walk(test, (i) => {
       const lf = L.faces[L.triFace[i]], key = 'f' + lf.id;
@@ -600,6 +722,9 @@ function pickWindowTrees(sc, cam, vp, x0, y0, x1, y1, inside, crossing, path) {
   }
   return [...out.values()].filter((it) => (crossing ? it.any : it.all)).map((it) => it.sel);
 }
+
+/** A picked corner: its place is its name (to a micrometre). */
+function vertexSel(q) { return { t: 'v', id: q.map((c) => +c.toFixed(6)).join(','), p: q.slice() }; }
 
 function inTri2(p, a, b, c) {
   const s = (u, v, w) => (v[0] - u[0]) * (w[1] - u[1]) - (v[1] - u[1]) * (w[0] - u[0]);
@@ -625,6 +750,11 @@ export function segRect(A, B, x0, y0, x1, y1) {
  */
 export function dimLayout(model, dm, cam, vp = cam.viewProj()) {
   if (dm.kind === 'rad' || dm.kind === 'dia') return radialLayout(dm.c.path && model.radialAt ? model.radialAt(dm.c) : { c: dm.c.p, r: dm.c.r, n: dm.c.n }, dm, cam, vp);
+  if (dm.kind === 'lead') {
+    // 0.14 MW.416: the point it names (pa), the words' place (T = pa + off), the line between them and the end mark
+    const pa = model.dimEnds(dm)[0], T = add(pa, dm.off), A = cam.project(pa, vp), B = cam.project(T, vp);
+    return { kind: 'lead', pa, T, text: dm.text, end: dm.end, A, B, M: B, segs: A && B ? [[A, B]] : [] };
+  }
   if (dm.kind === 'ang') return angleLayout(model.dimEnds(dm), dm.off, cam, vp);
   const [pa, pb] = model.dimEnds(dm);
   const ab = sub(pb, pa), L = len(ab);
@@ -691,6 +821,7 @@ export function angleLayout([o, a, b], off, cam, vp) {
 }
 /** A dimension's text: a length, R and Ø before a radius and a diameter, degrees for an angle. fmt(m) writes a length. */
 export function dimText(l, fmt) {
+  if (l.kind === 'lead') return l.text || '';
   if (l.kind === 'rad') return t('m3d.dim.radius', { len: fmt(l.L) });
   if (l.kind === 'dia') return t('m3d.dim.diameter', { len: fmt(l.L) });
   if (l.kind === 'ang') return t('m3d.dim.angle', { deg: formatDeg((l.L * 180) / Math.PI) });
@@ -741,6 +872,12 @@ let dimPx = 12;
 export function setDimTextSize(px) { dimPx = Number.isFinite(px) && px >= 8 && px <= 32 ? Math.round(px) : 12; }
 export const dimTextSize = () => dimPx;
 export const dimTextBox = (M, text) => { const k = dimPx / 12, w = (text.length * 7) * k + 12, h = 20 * k; return { x: M[0] - w / 2, y: M[1] - h / 2, w, h }; };
+/** Which part of leader layout l the screen point x, y is on: 'end' (its point, within r), 'words' (their box), or null. */
+export function leadPart(l, x, y, r = 8) {
+  if (l.A && Math.hypot(x - l.A[0], y - l.A[1]) <= r) return 'end';
+  if (l.M) { const b = dimTextBox(l.M, dimText(l)); if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return 'words'; }
+  return null;
+}
 /** The dimension under screen point x, y ({t: 'd', id} or null): on its line or its text. fmt(m) writes a length. */
 export function pickDim(model, cam, x, y, fmt, radius = 6) {
   if (!model.dims?.size) return null;

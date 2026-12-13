@@ -16,10 +16,12 @@
  * Face names: a moved body keeps its names; a copy's are suffixed @<move>#1, a pattern copy's @<pattern>#i; a scaled body
  * keeps its names; Combine's result keeps the target's names and the tool faces it took gain @<combine>.
  */
+import { activeSkips } from './pattern-skip.js';   // 0.13 MW.5: copies of a pattern left out
 import * as V from './vec.js';
 import { refFeature } from './refgeom.js';
 import * as BD from './bodies.js';
 import { affineShape } from './brep-gtrsf.js';
+import { byId, pointXY, splineCurve } from './sketch.js';   // 0.13 MW.16: a sketch as the cutter
 import { t as tr } from './i18n.js';
 
 export function installBodies(FEATURES, lib) {
@@ -65,6 +67,12 @@ export function installBodies(FEATURES, lib) {
     return null;
   };
   lib.bodyOf = bodyOf;
+  /** One body's solids as one shape (a solid, or a compound), or null when it is not there (0.13 MW.16: Export one body alone). */
+  lib.bodyShape = (ctx, id) => {
+    if (!ctx.body) return null;
+    const mine = ctx.H.explore(ctx.body, 'SOLID').filter((so) => bodyOf(ctx, so) === id);
+    return !mine.length ? null : mine.length === 1 ? mine[0] : compound(ctx, mine);
+  };
   /** Plain data for the page: each body's id, solids, exact volume and box; the body of each face (regen.faces order). */
   lib.bodyList = (ctx) => {
     if (!ctx.body) return { bodies: [], faceBody: [] };
@@ -174,10 +182,195 @@ export function installBodies(FEATURES, lib) {
     return { replace: out };
   };
 
+  // ---------------------------------------------------------------- Split (0.13 MW.16)
+  /**
+   * Split bodies with a plane (a base plane, a reference plane, a flat face, a fixed plane): the side the plane's normal points to
+   * is piece 1 ('<body>@<split>#1'), the other piece 2 ('#2'). Piece 1 is Common(solid, half-space box), piece 2 is Cut(solid, the same
+   * box), so the two share the cut face exactly and their volumes add up to the solid's. Faces answer to '<name>@<split>#<side>',
+   * the cut face to '<split>.cut:<side>'. A solid the plane does not cross stays as it is (or goes, when it lies on the side not kept).
+   * A sketch as the tool: one straight line = the plane through it along the sketch normal (piece 1 on the left of the line's
+   * direction, seen with the sketch normal up); any other sketch = its lines, arcs, circles and splines carried through the body along
+   * the normal as a sheet (BRepAlgoAPI_Splitter), every piece copied so it owns its faces, numbered #1, #2, #3 … by the centre of its
+   * box in the sketch (x, then y). The pieces must add up to the body (0.01 %: the volume of a spline face is integrated numerically, about 3e-6 off) and the curve must divide it: a slit that stops inside is refused.
+   * Not built: a curved face or another body as the tool (the help says so).
+   */
+  const volumeOf = (ctx, shape) => { const { oc, T } = ctx; const gp = T(new oc.GProp_GProps()); oc.BRepGProp.VolumeProperties(shape, gp, false, false, false); return gp.Mass(); };
+  /** The sketch's curves as world edges, lifted below the body along the normal. */
+  function curveSheet(ctx, { sk, frame, ents }, lo, height) {
+    const { oc, T, H } = ctx;
+    const W = (p) => V.add(V.toWorld(frame, p[0], p[1]), V.mul(frame.n, lo));
+    const faces = [];
+    for (const e of ents) {
+      let edge;
+      if (e.type === 'line') edge = T(new oc.BRepBuilderAPI_MakeEdge(H.pnt(W(pointXY(sk, e.p1))), H.pnt(W(pointXY(sk, e.p2))))).Edge();
+      else if (e.type === 'arc') {
+        const c = pointXY(sk, e.c), a = pointXY(sk, e.s), z = pointXY(sk, e.e);
+        const r = Math.hypot(a[0] - c[0], a[1] - c[1]);
+        const a0 = Math.atan2(a[1] - c[1], a[0] - c[0]);
+        let a1 = Math.atan2(z[1] - c[1], z[0] - c[0]);
+        if (a1 <= a0) a1 += 2 * Math.PI;
+        const m = [c[0] + r * Math.cos((a0 + a1) / 2), c[1] + r * Math.sin((a0 + a1) / 2)];
+        edge = T(new oc.BRepBuilderAPI_MakeEdge(T(T(new oc.GC_MakeArcOfCircle(H.pnt(W(a)), H.pnt(W(m)), H.pnt(W(z)))).Value()))).Edge();
+      } else if (e.type === 'circle') {
+        edge = T(new oc.BRepBuilderAPI_MakeEdge(T(new oc.gp_Circ(T(new oc.gp_Ax2(H.pnt(W(pointXY(sk, e.c))), H.dir(frame.n), H.dir(frame.x))), e.r)))).Edge();
+      } else if (e.type === 'spline' || e.type === 'conic' || e.type === 'ellipse') {
+        let bs;
+        try { bs = splineCurve(sk, e); } catch (err) { fail(err.message); }
+        edge = T(new oc.BRepBuilderAPI_MakeEdge(lib.splineGeom(oc, T, bs, W))).Edge();
+      } else fail(tr('model.brep_bodies.split.curve_type', { type: e.type }));
+      T(edge);
+      const mk = T(new oc.BRepPrimAPI_MakePrism(edge, H.vec(V.mul(frame.n, height)), false, true));
+      faces.push(T(mk.Shape()));
+    }
+    return faces;
+  }
+  function splitByCurve(f, ctx, curve) {
+    const { oc, T, H } = ctx;
+    const all = H.explore(ctx.body, 'SOLID');
+    const scope = f.body ? solidsOf(ctx, [f.body], 'body') : all;
+    const rest = others(ctx, scope);
+    const [lo, hi] = lib.bodyRange(ctx, curve.frame);
+    const margin = 1 + 0.1 * (hi - lo);
+    const tools = curveSheet(ctx, curve, lo - margin, hi - lo + 2 * margin);
+    const parts = rest.map((so) => ({ shape: so, names: ctx.names, id: bodyOf(ctx, so) }));
+    const cutTag = `${f.id}.cut`;
+    const U = curve.frame.x, Vv = curve.frame.y;
+    let divided = 0;
+    for (const so of scope) {
+      const src = bodyOf(ctx, so);
+      const mk = T(new oc.BRepAlgoAPI_Splitter());
+      mk.SetArguments(H.shapeList([so]));
+      mk.SetTools(H.shapeList(tools));
+      mk.SetRunParallel(false);
+      try { mk.Build(H.prog()); } catch (e) { fail(tr('model.brep.boolean_failed_why', { why: occtMessage(oc, e) })); }
+      if (!mk.IsDone() || mk.HasErrors()) fail(tr('model.brep_bodies.split.curve_failed'));
+      const shape = T(mk.Shape());
+      const pieces = H.explore(shape, 'SOLID');
+      if (pieces.length < 2) { parts.push({ shape: so, names: ctx.names, id: src }); continue; }   // the curve stops inside this body: left whole
+      const nameMap = new SMap(H.hash);
+      for (const [face, name] of ctx.names.entries()) {
+        if (mk.IsDeleted(face)) continue;
+        const mods = H.list(mk.Modified(face));
+        if (mods.length) for (const m of mods) nameMap.set(m, name); else nameMap.set(face, name);
+      }
+      const v0 = volumeOf(ctx, so);
+      const info = pieces.map((p) => { const bb = ctx.bbox(p); const c = V.mul(V.add(bb.min, bb.max), 0.5); return { p, u: V.dot(V.sub(c, curve.frame.o), U), v: V.dot(V.sub(c, curve.frame.o), Vv), vol: volumeOf(ctx, p) }; });
+      const eps = 1e-6 * Math.max(1, Math.sqrt(v0) );
+      info.sort((a, b) => (Math.abs(a.u - b.u) > eps ? a.u - b.u : a.v - b.v));
+      const sum = info.reduce((a, b) => a + b.vol, 0);
+      if (!(Math.abs(sum - v0) <= 1e-4 * v0) || info.some((x) => !(x.vol > 1e-9 * v0))) fail(tr('model.brep_bodies.split.curve_sum'));
+      divided++;
+      info.forEach((x, k) => {
+        const i = k + 1;
+        const t0 = T(new oc.gp_Trsf());
+        t0.SetScale(H.pnt([0, 0, 0]), 1);
+        const cp = T(new oc.BRepBuilderAPI_Transform(x.p, t0, true, false));   // a copy: no face is in two pieces
+        const names = new SMap(H.hash);
+        let j = 0;
+        for (const fc of H.unique(x.p, 'FACE')) {
+          const m = T(cp.ModifiedShape(fc));
+          if (m.IsNull()) continue;
+          const nm = nameMap.get(fc);
+          names.set(m, nm ? `${nm}@${f.id}#${i}` : `${cutTag}:${i}-${++j}`);
+        }
+        parts.push({ shape: T(cp.Shape()), names, id: `${src}@${f.id}#${i}` });
+      });
+    }
+    if (!divided) fail(f.body ? tr('model.brep_bodies.split.curve_no_cross_body', { body: word(ctx, f.body) }) : tr('model.brep_bodies.split.curve_no_cross'));
+    if (f.keep !== 'both') fail(tr('model.brep_bodies.split.curve_keep'));
+    const out = result(ctx, parts);
+    if (!out) fail(tr('model.brep_bodies.split.nothing_left'));
+    hintAll(ctx, f, parts.filter((p) => p.id));
+    return { replace: out };
+  }
+  FEATURES.split = (f, ctx) => {
+    const { oc, T, H } = ctx;
+    if (!ctx.body) fail(tr('model.brep_bodies.split.no_bodies'));
+    if (!f.tool) fail(tr('model.brep_bodies.split.pick_tool'));
+    if ((f.pieces ?? 1) > 1) fail(tr('model.brep_bodies.reference_only', { label: tr('ui.bodies.split.pieces') }));   // 0.15 MW.640: equal pieces are cut by the Exact Solids add-on (krn-build.js) only
+    let pl = null, curve = null;
+    if (f.tool.kind === 'sketch') {
+      const { sk, frame } = lib.sketchOf(ctx, f.tool.sketch);
+      const ents = sk.entities.filter((e) => !e.construction && e.type !== 'point');
+      if (!ents.length) fail(tr('model.brep_bodies.split.sketch_empty'));
+      if (ents.length === 1 && ents[0].type === 'line') {   // one straight line: the plane through it, along the sketch normal
+        const a = V.toWorld(frame, ...pointXY(sk, ents[0].p1)), b = V.toWorld(frame, ...pointXY(sk, ents[0].p2));
+        const d = V.sub(b, a);
+        if (V.len(d) < 1e-12) fail(tr('model.brep_bodies.split.line_no_length'));
+        pl = { o: a, n: V.cross(d, frame.n) };
+      } else curve = { sk, frame, ents };
+    } else pl = resolvers(ctx).plane(f.tool);
+    if (curve) return splitByCurve(f, ctx, curve);
+    const n = V.norm(pl.n);
+    if (!n.every(Number.isFinite) || !pl.o.every(Number.isFinite)) fail(tr('model.brep_bodies.split.tool_bad'));
+    const fr = V.frameFor(n, pl.o);
+    const all = ctx.H.explore(ctx.body, 'SOLID');
+    const scope = f.body ? solidsOf(ctx, [f.body], 'body') : all;
+    const rest = others(ctx, scope);
+    const cutTag = `${f.id}.cut`;
+    const parts = rest.map((so) => ({ shape: so, names: ctx.names, id: bodyOf(ctx, so) }));
+    let crossed = 0;
+    for (const so of scope) {
+      const src = bodyOf(ctx, so);
+      const bb = ctx.bbox(so);
+      const centre = V.mul(V.add(bb.min, bb.max), 0.5);
+      const big = 2 * V.len(V.sub(bb.max, bb.min)) + 2 * Math.abs(V.dot(V.sub(centre, fr.o), n)) + 1;
+      const on = V.add(centre, V.mul(n, -V.dot(V.sub(centre, fr.o), n)));   // the centre of the solid's box, put on the plane
+      const corner = V.sub(V.sub(on, V.mul(fr.x, big)), V.mul(fr.y, big));
+      const box = T(T(new oc.BRepPrimAPI_MakeBox(T(new oc.gp_Ax2(H.pnt(corner), H.dir(n), H.dir(fr.x))), 2 * big, 2 * big, big)).Shape());
+      const tn = new SMap(H.hash);
+      for (const fc of H.unique(box, 'FACE')) tn.set(fc, cutTag);
+      const own = { shape: so, names: ctx.names };
+      const pos = lib.combine(ctx, 'common', so, ctx.names, [{ shape: box, names: tn }]);
+      const neg = lib.combine(ctx, 'cut', so, ctx.names, [{ shape: box, names: tn }]);
+      const v0 = volumeOf(ctx, so), tiny = 1e-9 * Math.max(v0, 1e-300);
+      const vp = H.explore(pos.shape, 'SOLID').length ? volumeOf(ctx, pos.shape) : 0, vn = H.explore(neg.shape, 'SOLID').length ? volumeOf(ctx, neg.shape) : 0;
+      const hasPos = vp > tiny, hasNeg = vn > tiny;
+      if (hasPos && hasNeg) {
+        crossed++;
+        const piece = (r, side) => {
+          const names = new SMap(H.hash);
+          for (const fc of H.unique(r.shape, 'FACE')) { const nm = r.names.get(fc); if (nm) names.set(fc, nm === cutTag ? `${cutTag}:${side}` : `${nm}@${f.id}#${side}`); }
+          return { shape: r.shape, names, id: `${src}@${f.id}#${side}` };
+        };
+        if (f.keep !== 'negative') parts.push(piece(pos, 1));
+        if (f.keep !== 'positive') parts.push(piece(neg, 2));
+      } else if ((hasPos && f.keep !== 'negative') || (hasNeg && f.keep !== 'positive')) parts.push({ ...own, id: src });
+    }
+    if (!crossed) fail(f.body ? tr('model.brep_bodies.split.no_cross_body', { body: word(ctx, f.body) }) : tr('model.brep_bodies.split.no_cross'));
+    const out = result(ctx, parts);
+    if (!out) fail(tr('model.brep_bodies.split.nothing_left'));
+    hintAll(ctx, f, parts.filter((p) => p.id));
+    return { replace: out };
+  };
+
+  // 0.13 ORS4.28: built by Exact Solids only (said in words on the reference kernel)
+  FEATURES.envelope = () => fail(tr('model.brep_bodies.reference_only', { label: tr('model.feature.envelope') }));
+  FEATURES.web = () => fail(tr('model.brep_bodies.reference_only', { label: tr('model.feature.web') }));
+  FEATURES.cells = () => fail(tr('model.brep_bodies.reference_only', { label: tr('model.feature.cells') }));
+
+  // ---------------------------------------------------------------- Remove body (0.13 ORS4.28)
+  /** The bodies leave the part: everything after this step is built without them (what made them stays in the history). */
+  FEATURES.removebody = (f, ctx) => {
+    if (!f.bodies.length) fail(tr('model.bodies.remove.pick_bodies'));
+    const used = f.bodies.flatMap((id) => solidsOf(ctx, [id], 'body'));
+    const parts = others(ctx, used).map((so) => ({ shape: so, names: ctx.names, id: bodyOf(ctx, so) }));
+    const out = result(ctx, parts);
+    if (!out) fail(tr('model.brep_bodies.remove.nothing_left'));
+    hintAll(ctx, f, parts.filter((p) => p.id));
+    return { replace: out };
+  };
+
   // ---------------------------------------------------------------- Move/Copy body
   const resolvers = (ctx) => lib.refResolvers(ctx);
   /** The axis of a rotate: a straight edge or a circle's axis, a cylinder's axis, or a direction reference. */
   function axisOf(f, ctx) {
+    if (f.byPoints) {   // 0.14 MW.328: the line through two picked points
+      if (!f.from || !f.to) fail(tr('model.brep_bodies.move.pick_points'));
+      const o = lib.pointOf(f.from, ctx), d = V.sub(lib.pointOf(f.to, ctx), o);
+      if (V.len(d) < 1e-9) fail(tr('model.brep_bodies.move.pick_points'));
+      return { o, d: V.norm(d) };
+    }
     if (f.edge) return refFeature({ type: 'axis', mode: 'edge', edge: f.edge }, resolvers(ctx));
     if (f.face) return refFeature({ type: 'axis', mode: 'cyl', face: f.face }, resolvers(ctx));
     if (f.axis) { const a = resolveDir(f.axis, ctx); return { o: a.o, d: V.norm(a.d) }; }
@@ -192,14 +385,20 @@ export function installBodies(FEATURES, lib) {
     }
     if (f.mode === 'rotate') { const a = axisOf(f, ctx); return V.rotationAbout(a.o, a.d, f.angle); }
     if (f.mode === 'align') {
-      if (f.planes.length < 2) fail(tr('model.brep_bodies.move.pick_faces'));
       const R = resolvers(ctx);
-      const a = R.plane(f.planes[0]), b = R.plane(f.planes[1]);
-      const want = f.flip ? b.n : V.mul(b.n, -1);   // faces meet face to face (opposite normals) unless flipped
-      const Rm = BD.minimalRotation(V.norm(a.n), V.norm(want), V.norm(V.cross(a.n, Math.abs(a.n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])));
-      const c = a.center || a.o;
-      const t = V.mul(b.n, V.dot(V.sub(b.o, c), b.n));
-      return BD.rigid(Rm, c, t);
+      if (f.align === 'line') {   // 0.14 MW.183: edges, round faces, axes
+        if (!f.lines?.[0] || !f.lines[1]) fail(tr('model.bodies.line.pick_both'));
+        const bb = ctx.bbox(compound(ctx, f.bodies.flatMap((id) => solidsOf(ctx, [id], 'body'))));
+        return BD.lineMatrix(BD.lineOf(f.lines[0], R), BD.lineOf(f.lines[1], R), f.flip, V.mul(V.add(bb.min, bb.max), 0.5));
+      }
+      if (f.align === 'edgeface') {   // 0.14 MW.555: a straight edge onto a flat face or a main plane
+        if (!f.lines?.[0] || !f.planes?.[1]) fail(tr('model.bodies.edgeface.pick_both'));
+        const ed = f.lines[0].kind === 'edge' ? R.edge(f.lines[0].edge) : null;
+        if (!ed || ed.type !== 'line') fail(tr('model.bodies.edgeface.straight'));
+        return BD.edgeOntoPlane(ed, R.plane(f.planes[1]), f.gap || 0, R);
+      }
+      if (f.planes.length < 2) fail(tr('model.brep_bodies.move.pick_faces'));
+      return BD.faceMatrix(R.plane(f.planes[0]), R.plane(f.planes[1]), f.flip, f.gap || 0);
     }
     return fail(tr('model.brep_bodies.move.unknown'));
   }
@@ -207,19 +406,45 @@ export function installBodies(FEATURES, lib) {
   FEATURES.movebody = (f, ctx) => {
     if (!f.bodies.length) fail(tr('model.brep_bodies.move.pick_bodies'));
     const groups = f.bodies.map((id) => ({ id, solids: solidsOf(ctx, [id], 'body') }));
-    const M4 = moveMatrix(f, ctx);
+    if (f.mode === 'space') return spaceBodies(f, ctx, groups);
+    const frames = f.mode === 'frames' ? BD.frameMove(f, resolvers(ctx)) : null;   // 0.14 MW.183
+    const M4 = frames ? frames.M : moveMatrix(f, ctx);
     if (!M4.every(Number.isFinite)) fail(tr('model.brep_bodies.move.not_finite'));
     const used = groups.flatMap((g) => g.solids);
     const parts = others(ctx, used).map((so) => ({ shape: so, names: ctx.names, id: bodyOf(ctx, so) }));
+    const move = { bodies: {}, ...(frames ? { from: frames.from, to: frames.to } : {}) };   // the page maps picks back and draws the frames
     for (const g of groups) for (const so of g.solids) {
       const moved = transformed(ctx, so, M4, f.copy ? `@${f.id}#1` : '');
       if (f.copy) parts.push({ shape: so, names: ctx.names, id: g.id }, { ...moved, id: `${g.id}@${f.id}#1` });
       else parts.push({ ...moved, id: g.id });
+      move.bodies[f.copy ? `${g.id}@${f.id}#1` : g.id] = M4;
     }
     const out = result(ctx, parts);
     hintAll(ctx, f, parts.filter((p) => p.id));
-    return { replace: out };
+    return { replace: out, move };
   };
+
+  /** 0.14 MW.183: the bodies spread along a direction with equal gaps between their extents; the outer two stay. */
+  function spaceBodies(f, ctx, groups) {
+    if (groups.length < 3) fail(tr('model.bodies.space.three'));
+    const d = V.norm(axisOf(f, ctx).d), turn = BD.alongX(d);
+    const items = groups.map((g) => {
+      const bb = ctx.bbox(transformed(ctx, g.solids.length === 1 ? g.solids[0] : compound(ctx, g.solids), turn).shape);
+      return { id: g.id, lo: bb.min[0], hi: bb.max[0] };
+    });
+    const { gap, shifts } = BD.spaceShifts(items);
+    const used = groups.flatMap((g) => g.solids);
+    const parts = others(ctx, used).map((so) => ({ shape: so, names: ctx.names, id: bodyOf(ctx, so) }));
+    const move = { gap, bodies: {} };
+    for (const g of groups) {
+      const M4 = V.translation(V.mul(d, shifts[g.id]));
+      for (const so of g.solids) parts.push({ ...(shifts[g.id] ? transformed(ctx, so, M4) : { shape: so, names: ctx.names }), id: g.id });
+      move.bodies[g.id] = M4;
+    }
+    const out = result(ctx, parts);
+    hintAll(ctx, f, parts.filter((p) => p.id));
+    return { replace: out, move };
+  }
 
   // ---------------------------------------------------------------- Scale body
   FEATURES.scalebody = (f, ctx) => {
@@ -229,12 +454,19 @@ export function installBodies(FEATURES, lib) {
     const used = groups.flatMap((g) => g.solids);
     const sel = compound(ctx, used);
     const bb = ctx.bbox(sel);
-    const c = f.point ? lib.pointOf(f.point, ctx) : V.mul(V.add(bb.min, bb.max), 0.5);
+    let c = f.point ? lib.pointOf(f.point, ctx) : V.mul(V.add(bb.min, bb.max), 0.5);
     const parts = others(ctx, used).map((so) => ({ shape: so, names: ctx.names, id: bodyOf(ctx, so) }));
     let note;
-    const s = [f.uniform ? f.s : f.sx, f.uniform ? f.s : f.sy, f.uniform ? f.s : f.sz];
+    let s = [f.uniform ? f.s : f.sx, f.uniform ? f.s : f.sy, f.uniform ? f.s : f.sz];
+    let matched = null;
+    if (f.match) {   // 0.14 MW.555: Match size: the factor comes from the two picked sizes, now
+      const R = { ...resolvers(ctx), bodyOf: (n) => ctx.bodyState?.nameBody.get(n) || null };
+      matched = BD.matchScale(f, R, f.bodies);
+      s = matched.s;
+      c = BD.scaleCentre(c, matched.fixed);
+    }
     if (!s.every((v) => v > 0)) fail(tr('model.brep_bodies.scale.factor_positive'));
-    if (f.uniform || (Math.abs(s[0] - s[1]) < 1e-15 && Math.abs(s[1] - s[2]) < 1e-15)) {
+    if ((f.uniform && !matched) || (Math.abs(s[0] - s[1]) < 1e-15 && Math.abs(s[1] - s[2]) < 1e-15)) {
       for (const g of groups) for (const so of g.solids) parts.push({ ...transformed(ctx, so, null, '', { scale: { c, s: s[0] } }), id: g.id });
     } else {
       // non-uniform: an affine map of the BRep (this build has no BRepBuilderAPI_GTransform; brep-gtrsf.js)
@@ -255,6 +487,7 @@ export function installBodies(FEATURES, lib) {
         ? tr('model.brep_bodies.scale.note_approx', { sx: fmt(s[0]), sy: fmt(s[1]), sz: fmt(s[2]), n: out.approximated, dev: fmtE(out.deviation) })
         : tr('model.brep_bodies.scale.note_exact', { sx: fmt(s[0]), sy: fmt(s[1]), sz: fmt(s[2]) });
     }
+    if (matched) note = tr('model.bodies.match.note', { from: fmt(matched.from), to: fmt(matched.to), sx: fmt(s[0]), sy: fmt(s[1]), sz: fmt(s[2]) });
     const out = result(ctx, parts);
     hintAll(ctx, f, parts.filter((p) => p.id));
     return { replace: out, note };
@@ -264,10 +497,14 @@ export function installBodies(FEATURES, lib) {
 
   // ---------------------------------------------------------------- copies of bodies (patterns)
   /** Tools for copies of f.bodies under matrixOf(i), i = 1 … count−1: new bodies '<src>@<f>#i'. */
+  /** 0.14 MW.171: the boxes of the bodies a linear pattern copies (its up-to ends are measured from their center). */
+  lib.bodyBoxes = (ctx, ids) => ids.flatMap((id) => solidsOf(ctx, [id], 'body').map((so) => ctx.H.bbox(so)));
   lib.bodyCopies = (ctx, f, count, matrixOf) => {
     const groups = f.bodies.map((id) => ({ id, solids: solidsOf(ctx, [id], 'body') }));
     const tools = [], parts = [];
+    const skip = activeSkips(f);   // 0.13 MW.5
     for (let i = 1; i < count; i++) {
+      if (skip.has(i)) continue;
       const M4 = matrixOf(i);
       for (const g of groups) for (const so of g.solids) {
         const t = transformed(ctx, so, M4, `@${f.id}#${i}`);
@@ -388,7 +625,9 @@ export function installBodies(FEATURES, lib) {
     const matrixOf = (i) => BD.rigid(turns[i], base.p, V.sub(pc.at(st[i]).p, base.p));
     if (useBodies) return lib.bodyCopies(ctx, f, f.count, matrixOf);
     const out = [];
+    const skipP = activeSkips(f);   // 0.14 MW.540: copies of a Path pattern left out (bodies: lib.bodyCopies)
     for (let i = 1; i < f.count; i++) {
+      if (skipP.has(i)) continue;
       const M4 = matrixOf(i);
       for (const t of tools) {
         const { oc, T } = ctx;

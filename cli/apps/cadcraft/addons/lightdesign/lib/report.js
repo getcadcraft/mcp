@@ -4,6 +4,7 @@
  *   reportHtml(res, { t, title, project, luminaireNames, requirementsNote }) → string        reportCsv(res, { t }) → string
  *   scaleColor(v, max) → '#rrggbb' (a dark-blue to yellow sequential scale, so lowest to highest reads in print and for most colour-vision types)
  */
+import { gridField, niceLevels, isolines } from './isolines.js';
 const STOPS = [[0.0, [38, 24, 94]], [0.25, [28, 94, 150]], [0.5, [24, 150, 140]], [0.75, [120, 190, 84]], [1.0, [250, 230, 80]]];
 export function scaleColor(v, max) {
   const f = max > 0 ? Math.min(1, Math.max(0, v / max)) : 0;
@@ -13,14 +14,16 @@ export function scaleColor(v, max) {
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const f = (x, d = 0) => (Number.isFinite(x) ? x.toFixed(d) : '');
-const csvq = (v) => { let x = String(v ?? ''); if (/^[=+\-@]/.test(x)) x = "'" + x; return /[",\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
+const csvq = (v) => { let x = String(v ?? ''); if (/^[=+\-@\t\r]/.test(x)) x = "'" + x; return /[",\r\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
 
 export function reportCsv(res, { t = (k) => k, title = '' } = {}) {
   const rows = [[t('rep.title'), title], [t('rep.area'), f(res.areaM2, 1)], [t('rep.count'), res.count], [t('rep.lumens'), f(res.lumens)], [t('rep.watts'), f(res.watts)], [t('rep.lpd'), f(res.lpd, 2)],
     [t('rep.em'), f(res.em)], [t('rep.emin'), f(res.emin)], [t('rep.emax'), f(res.emax)], [t('rep.uo'), f(res.uo, 2)], ['UGR', res.ugr === null || res.ugr === undefined ? '' : f(res.ugr, 1)],
     [t('rep.walls'), f(res.surfaces.walls)], [t('rep.ceiling'), f(res.surfaces.ceiling)], [t('rep.floor'), f(res.surfaces.floor)], [t('rep.llf'), res.llf],
     ...(res.daylight ? [[t('day.df'), f(res.daylight.dfAvg, 2)], [t('day.dfminmax'), f(res.daylight.dfMin, 2) + ' / ' + f(res.daylight.dfMax, 2)]] : []),
-    ...(res.emergency ? res.emergency.checks.map((c) => [t('chk.' + c.key), f(c.found, 2), c.ok ? 'ok' : 'fail']) : []),
+    ...(res.emergency ? res.emergency.checks.map((c) => [t('chk.' + c.key, { n: c.n || '' }), f(c.found, 2), c.ok ? 'ok' : 'fail']) : []),
+    ...(res.outdoorWork ? [[t('ow.r.gr'), res.outdoorWork.gr.gr === null ? '' : f(res.outdoorWork.gr.gr, 1)], [t('ow.r.ev', { h: f(res.outdoorWork.spill.height / 1000, 1) }), f(res.outdoorWork.spill.evMax, 2)], [t('ow.r.int'), f(res.outdoorWork.spill.iMax)], [t('ow.r.ulr'), f(res.outdoorWork.ulr * 100, 1)],
+      ...res.outdoorWork.checks.map((c) => [t('chk.' + c.key), f(c.found, 2), c.ok ? 'ok' : 'fail'])] : []),
     [], ['x_mm', 'y_mm', 'z_mm', 'lux']];
   res.grid.points.forEach((p, i) => rows.push([...p.map((x) => Math.round(x)), f(res.grid.values[i], 1)]));
   return rows.map((r) => r.map(csvq).join(',')).join('\n') + '\n';
@@ -36,6 +39,9 @@ function mapSvg(res, W = 640) {
     s += `<rect x="${f(X(p[0] - sp / 2), 1)}" y="${f(Y(p[1] + sp / 2), 1)}" width="${f(sp * k + 0.5, 1)}" height="${f(sp * k + 0.5, 1)}" fill="${c}"/>`;
     if (label) s += `<text x="${f(X(p[0]), 1)}" y="${f(Y(p[1]) + 3.5, 1)}" font-size="10" text-anchor="middle" fill="${dark ? '#fff' : '#111'}" font-family="sans-serif">${Math.round(v)}</text>`;
   });
+  if (res.grid.nx && res.grid.ny && res.grid.points.length > 8) {   // isolines (0.11 IL.7): lines of equal lux, labelled once each
+    try { for (const { level, segments } of isolines(gridField(res), niceLevels(res.emin, res.emax, 6))) { if (!segments.length) continue; s += `<path d="${segments.map((g) => 'M' + f(X(g[0][0]), 1) + ' ' + f(Y(g[0][1]), 1) + 'L' + f(X(g[1][0]), 1) + ' ' + f(Y(g[1][1]), 1)).join('')}" fill="none" stroke="#111" stroke-opacity=".55" stroke-width="1"/>`; const g0 = segments[Math.floor(segments.length / 2)][0]; s += `<text x="${f(X(g0[0]), 1)}" y="${f(Y(g0[1]), 1)}" font-size="9" fill="#111" stroke="#fff" stroke-width="2.5" paint-order="stroke" font-family="sans-serif">${Math.round(level * 10) / 10}</text>`; } } catch (e) { /* the map stays without lines */ }
+  }
   s += `<polygon points="${P.map((p) => f(X(p[0]), 1) + ',' + f(Y(p[1]), 1)).join(' ')}" fill="none" stroke="#111" stroke-width="2"/>`;
   for (const L of res.luminaires || []) s += `<circle cx="${f(X(L.p[0]), 1)}" cy="${f(Y(L.p[1]), 1)}" r="4" fill="#fff" stroke="#111" stroke-width="1.5"/>`;
   return s + '</svg>';
@@ -49,12 +55,14 @@ function scaleSvg(res) {
 
 /** Daylight and emergency sections of the report (IL.7); '' when the result carries neither. */
 function extraHtml(res, t) {
-  const row = (a, b) => `<tr><th>${esc(a)}</th><td>${esc(b)}</td></tr>`, ck = (c) => `<tr><td>${esc(t('chk.' + c.key))}</td><td>${c.op === '>=' ? '≥' : '≤'} ${esc(f(c.req, 1))}</td><td>${esc(Number.isFinite(c.found) ? f(c.found, 2) : '∞')}</td><td>${c.ok ? '✓' : '✗'}</td></tr>`;
+  const row = (a, b) => `<tr><th>${esc(a)}</th><td>${esc(b)}</td></tr>`, ck = (c) => `<tr><td>${esc(t('chk.' + c.key, { n: c.n || '' }))}</td><td>${c.op === '>=' ? '≥' : '≤'} ${esc(f(c.req, 1))}</td><td>${esc(Number.isFinite(c.found) ? f(c.found, 2) : '∞')}</td><td>${c.ok ? '✓' : '✗'}</td></tr>`;
   let out = '';
   const d = res.daylight;
   if (d) out += `<h2>${esc(t('sec.dayres'))}</h2><table>${row(t('day.df'), f(d.dfAvg, 2) + ' %')}${row(t('day.dfminmax'), f(d.dfMin, 2) + ' / ' + f(d.dfMax, 2) + ' %')}${row(t('day.uo'), f(d.uo, 2))}${row(t('day.lux'), f(d.luxAvg) + ' lx (' + f(d.eext) + ' lx)')}${row(t('day.glazing'), f(d.windowArea, 2) + ' m² (' + f(d.glazingRatio * 100, 1) + ' %)')}</table><ul class="n">${d.notes.map((k) => `<li>${esc(t(k))}</li>`).join('')}</ul>`;
   const e = res.emergency;
-  if (e) out += `<h2>${esc(t('sec.emres'))}</h2><p class="n">${esc(t('em.facts', { n: e.count, of: e.of ?? e.count, share: f(e.share * 100) }))}</p><table>${row(t('em.r.route'), e.route.min === null ? '-' : f(e.route.min, 2) + ' / ' + f(e.route.max, 2) + ' lx')}${row(t('em.r.open'), e.open.min === null ? '-' : f(e.open.min, 2) + ' / ' + f(e.open.max, 2) + ' lx')}</table>${e.checks.length ? `<table>${e.checks.map(ck).join('')}</table>` : ''}<ul class="n">${e.notes.map((k) => `<li>${esc(t(k))}</li>`).join('')}</ul>`;
+  if (e) out += `<h2>${esc(t('sec.emres'))}</h2><p class="n">${esc(t('em.facts', { n: e.count, of: e.of ?? e.count, share: f(e.share * 100) }))}</p><table>${row(t('em.r.route'), e.route.min === null ? '-' : f(e.route.min, 2) + ' / ' + f(e.route.max, 2) + ' lx')}${e.band && e.band.min !== null ? row(t('em.r.band'), f(e.band.min, 2) + ' / ' + f(e.band.max, 2) + ' lx') : ''}${row(t('em.r.open'), e.open.min === null ? '-' : f(e.open.min, 2) + ' / ' + f(e.open.max, 2) + ' lx')}${(e.tasks || []).map((q) => row(t('em.r.task', { n: q.n, need: f(q.required, 1) }), q.min === null ? '-' : f(q.min, 2) + ' / ' + f(q.max, 2) + ' lx')).join('')}</table>${e.checks.length ? `<table>${e.checks.map(ck).join('')}</table>` : ''}<ul class="n">${e.notes.map((k) => `<li>${esc(t(k))}</li>`).join('')}</ul>`;
+  const w = res.outdoorWork;   // 0.12 EC.6
+  if (w) out += `<h2>${esc(t('sec.owres'))}</h2><table>${row(t('ow.r.gr'), w.gr.gr === null ? '-' : f(w.gr.gr, 1))}${row(t('ow.r.veil'), f(w.gr.lvl, 3) + ' / ' + f(w.gr.lve, 3) + ' cd/m²')}${row(t('ow.r.ev', { h: f(w.spill.height / 1000, 1) }), f(w.spill.evMax, 2) + ' lx')}${row(t('ow.r.int'), f(w.spill.iMax) + ' cd')}${row(t('ow.r.ulr'), f(w.ulr * 100, 1) + ' %')}</table>${w.checks.length ? `<table>${w.checks.map(ck).join('')}</table>` : ''}${w.area ? `<p class="n">${esc(w.area.standard + ', ' + w.area.clause)}: ${esc(t('cite.unchecked'))}</p>` : ''}<ul class="n">${w.notes.map((k) => `<li>${esc(t(k))}</li>`).join('')}</ul>`;
   return out;
 }
 

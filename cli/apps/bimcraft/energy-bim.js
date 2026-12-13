@@ -14,8 +14,13 @@
  *       of a room on the lowest level (rays look 1.5 m out, 8 m up). A ray that meets no element but goes into another room is an open connection to it
  *       (cls 'OPENING', adjacent); rays that meet nothing are `open` (listed, not counted). Windows and
  *       doors then take their own size (OverallWidth × OverallHeight) from the wall they sit in, so they come out exact.
+ *       Each part also carries n: the mean outward direction of its pieces (model axes; 0.12 SU.1979, for tools that need which way it faces).
  * U-values (W/m²K), first found wins, the source shown:
- *   uValues(W, api, mid, ids, { lambdas }) → Map(id → { u, source: 'ifc' | 'layers' | 'default', set, shared, layers })
+ *   uValues(W, api, mid, ids, { lambdas }) → Map(id → { u, source: 'ifc' | 'ifc-type' | 'layers' | 'default', set, shared, layers, work })
+ *       work = the resistance R (m²K/W) behind U (MW.213): from layers { rsi, rse, flow: 'side' | 'up' | 'down',
+ *       layers: [{ name, d, lambda, r }], rTotal } with U = 1 / rTotal; otherwise { rTotal: 1 / U } and no layer list.
+ *   uFromR(text, factor) → the U-value for a typed R-value ('' stays ''; factor = R_IP when typed in h·ft²·°F/Btu), R from 0.05 to 100 m²K/W
+ *   elementsCsv(rooms, words) → every room's bounding elements as CSV, with U, R and the heat-flow case
  *       'ifc': Pset_<Class>Common.ThermalTransmittance on the element or its type (any program's, or typed here);
  *       'layers': its material layers, R = Rsi + Σ d/λ + Rse (ISO 6946 surface resistances: sideways 0.13 / 0.04, upward
  *       0.10 / 0.04, downward 0.17 / 0.04) with λ per material typed (`lambdas`: name → W/mK) or from LAMBDA by keyword;
@@ -48,6 +53,9 @@ export const LAMBDA = Object.freeze([
   ['timber', 0.13], ['wood', 0.13], ['plywood', 0.13], ['osb', 0.13], ['clt', 0.13], ['steel', 50], ['aluminium', 160], ['aluminum', 160], ['glass', 1.0], ['gravel', 2.0], ['membrane', 0.2], ['bitumen', 0.2],
 ]);
 const SURFACE = { side: [0.13, 0.04], up: [0.10, 0.04], down: [0.17, 0.04] };
+/** 1 m²K/W in h·ft²·°F/Btu (5.678263…), from the definitions: Btu (IT) = 1055.05585262 J, ft = 0.3048 m, 1 °F step = 5/9 K. */
+export const R_IP = 1055.05585262 / (3600 * 0.3048 * 0.3048 * (5 / 9));
+export const R_LIMITS = Object.freeze([0.05, 100]);   // m²K/W: uOp's U up to 20, turned round
 const BOUND = /^IFC(WALL|WALLSTANDARDCASE|WALLELEMENTEDCASE|WINDOW|WINDOWSTANDARDCASE|DOOR|DOORSTANDARDCASE|SLAB|SLABSTANDARDCASE|SLABELEMENTEDCASE|ROOF|COVERING|CURTAINWALL|PLATE|PLATESTANDARDCASE|MEMBER|MEMBERSTANDARDCASE|COLUMN|COLUMNSTANDARDCASE|BEAM|BEAMSTANDARDCASE)$/;
 export const kindOf = (cls, slabType = '') => (/WINDOW/.test(cls) ? 'window' : /DOOR/.test(cls) ? 'door' : /ROOF/.test(cls) || /ROOF/.test(slabType) ? 'roof' : /SLAB|COVERING/.test(cls) ? 'floor' : /WALL|PLATE|MEMBER|COLUMN|BEAM/.test(cls) ? 'wall' : 'other');
 const PSET = (cls) => { const c = cls.replace(/^IFC/, '').replace(/(STANDARDCASE|ELEMENTEDCASE)$/, ''); const m = { WALL: 'Wall', WINDOW: 'Window', DOOR: 'Door', SLAB: 'Slab', ROOF: 'Roof', COVERING: 'Covering', CURTAINWALL: 'CurtainWall', PLATE: 'Plate', MEMBER: 'Member', COLUMN: 'Column', BEAM: 'Beam' }[c]; return m ? 'Pset_' + m + 'Common' : null; };
@@ -111,7 +119,7 @@ export function gatherEnergy(W, api, mid, g, { spacing = 0.25, onProgress = null
     const parts = new Map();
     let open = 0, floorArea = 0;
     const openAt = [];   // where the shell meets nothing (up to 200 sample points with their outward direction)
-    const add = (id, cls, exposure, adj, a) => { const k = id + '|' + exposure + '|' + (adj ?? ''); const e = parts.get(k) || { id, cls, exposure, adj: adj ?? null, area: 0 }; e.area += a; parts.set(k, e); if (id !== null) ids2.add(id); };
+    const add = (id, cls, exposure, adj, a, nn = null) => { const k = id + '|' + exposure + '|' + (adj ?? ''); const e = parts.get(k) || { id, cls, exposure, adj: adj ?? null, area: 0, ns: [0, 0, 0] }; e.area += a; if (nn) { e.ns[0] += nn[0] * a; e.ns[1] += nn[1] * a; e.ns[2] += nn[2] * a; } parts.set(k, e); if (id !== null) ids2.add(id); };   // ns (0.12 SU.1979): the outward directions of its pieces, summed by area
     const tr = sp.tr;
     for (let i = 0; i + 8 < tr.length; i += 9) {
       const A = [tr[i], tr[i + 1], tr[i + 2]], B = [tr[i + 3], tr[i + 4], tr[i + 5]], C = [tr[i + 6], tr[i + 7], tr[i + 8]];
@@ -152,7 +160,7 @@ export function gatherEnergy(W, api, mid, g, { spacing = 0.25, onProgress = null
           const probe = [p[0] + n[0] * (exitT + 0.25), p[1] + n[1] * (exitT + 0.25), p[2] + n[2] * (exitT + 0.25)];
           const adj = others.find(([, q]) => inside(probe, q));
           const exposure = adj ? 'adjacent' : n[2] < -0.7 && lowest ? 'ground' : 'outside';
-          add(first[0], first[1].cls, exposure, adj ? adj[0] : null, sub);
+          add(first[0], first[1].cls, exposure, adj ? adj[0] : null, sub, n);
         }
       }
     }
@@ -163,13 +171,15 @@ export function gatherEnergy(W, api, mid, g, { spacing = 0.25, onProgress = null
       const ow = Number(val(l2?.OverallWidth)), oh = Number(val(l2?.OverallHeight));
       if (!(ow > 0 && oh > 0)) continue;
       const want = ow * mm * oh * mm, d = want - e.area;
-      const host = list.filter((x) => /WALL|CURTAINWALL|PLATE/.test(x.cls) && x.exposure === e.exposure).sort((x, y) => y.area - x.area)[0];
-      if (host && host.area - d > 0) { host.area -= d; e.area = want; }
+      const wb = prods.get(e.id)?.box, cand = list.filter((x) => /WALL|CURTAINWALL|PLATE/.test(x.cls) && x.exposure === e.exposure);
+      const holds = (x) => { const q = prods.get(x.id)?.box; return !!(wb && q) && [0, 1, 2].every((i) => (wb.lo[i] + wb.hi[i]) / 2 >= q.lo[i] - 0.05 && (wb.lo[i] + wb.hi[i]) / 2 <= q.hi[i] + 0.05); };
+      const host = (cand.filter(holds).length ? cand.filter(holds) : cand).sort((x, y) => y.area - x.area)[0];   // MW.326: the wall the window stands in (its centre inside the wall's box), else the biggest wall as before
+      if (host && host.area - d > 0) { host.area -= d; host.ded = (host.ded || 0) + want; e.area = want; }   // ded (MW.326): what the openings took out, for the envelope's gross area
     }
     onProgress?.(ri + 1, g.rooms.length);
     const named = (id) => { if (id === null) return ''; const l3 = api.GetLine(mid, id, false); return String(val(l3?.Name) ?? '') || String(val(l3?.Tag) ?? '') || '#' + id; };
     return { id: r.id, guid: r.guid, name: r.name, longName: r.longName, storey: r.storey, floorArea, volume: meshVolume(sp.tr), lowest, open, openAt,
-      parts: list.filter((x) => x.area > 1e-6).map((x) => ({ ...x, name: named(x.id) })).sort((x, y) => y.area - x.area) };
+      parts: list.filter((x) => x.area > 1e-6).map(({ ns, ...x }) => { const l = Math.hypot(ns[0], ns[1], ns[2]); return { ...x, name: named(x.id), n: l > 1e-9 ? [ns[0] / l, ns[1] / l, ns[2] / l] : null }; }).sort((x, y) => y.area - x.area) };   // n: the mean outward direction of the part, model axes (0.12 SU.1979)
   });
   return { rooms: out, ids: ids2 };
 }
@@ -195,7 +205,7 @@ export function uValues(W, api, mid, idList, { lambdas = {} } = {}) {
     if (!l) continue;
     const cls = String(l.constructor?.name || '').toUpperCase(), pset = PSET(cls);
     const kind = kindOf(cls, String(val(l.PredefinedType) ?? ''));
-    let u = null, source = 'default', shared = 1, layers = null;
+    let u = null, source = 'default', shared = 1, layers = null, work = null;
     if (pset) {
       const d = w.defNamed(id, pset);
       const own = d ? w.readPset(id, pset) : null;
@@ -213,51 +223,73 @@ export function uValues(W, api, mid, idList, { lambdas = {} } = {}) {
         layers = ml.MaterialLayers.map((h) => { const ly = api.GetLine(mid, h.value, false), mat = ly?.Material?.value ? api.GetLine(mid, ly.Material.value, false) : null; const name = String(val(mat?.Name) ?? val(ly?.Name) ?? ''); return { name, d: Number(val(ly?.LayerThickness)) * mm, ...lambdaOf(name, lambdas) }; });
         if (layers.length && layers.every((x) => x.known && x.d > 0)) {
           const [rsi, rse] = kind === 'roof' ? SURFACE.up : kind === 'floor' ? SURFACE.down : SURFACE.side;
-          u = 1 / (rsi + layers.reduce((s, x) => s + x.d / x.lambda, 0) + rse);
+          const rows = layers.map((x) => ({ name: x.name, d: x.d, lambda: x.lambda, r: x.d / x.lambda }));
+          const rTotal = rsi + rows.reduce((s, x) => s + x.r, 0) + rse;
+          u = 1 / rTotal;
           source = 'layers';
+          work = { rsi, rse, flow: kind === 'roof' ? 'up' : kind === 'floor' ? 'down' : 'side', layers: rows, rTotal };
         }
       }
     }
     if (u === null) u = DEFAULT_U[kind] ?? DEFAULT_U.other;
-    out.set(id, { id, cls, kind, u, source, set: pset, shared, layers, name: String(val(l.Name) ?? '') });
+    out.set(id, { id, cls, kind, u, source, set: pset, shared, layers, work: work ?? { rTotal: 1 / u }, name: String(val(l.Name) ?? '') });
   }
   return out;
 }
-export function uOp(guid, value) {
-  const v = value === '' || value === null || value === undefined ? null : Number(value);
-  if (v !== null && !(v > 0 && v <= 20)) throw err('energy.err.u');
+export function uFromR(value, factor = 1) {
+  const text = String(value ?? '').trim();
+  if (text === '') return '';
+  const r = Number(text) / factor;
+  if (!(r >= R_LIMITS[0] && r <= R_LIMITS[1])) throw err('energy.err.r');
+  return 1 / r;
+}
+export function uOp(guid, value) { return uOps([{ guid, value }]); }
+/**
+ * 0.15 MW.617: several U-values in ONE undo step (a paste into the Envelope schedule): list = [{ guid, value }] (value '' removes it). A value outside 0..20
+ * refuses the whole paste (energy.err.u); a GlobalId that is gone, energy.err.gone.
+ */
+export function uOps(list) {
+  const items = (list || []).map((x) => ({ guid: x.guid, v: x.value === '' || x.value === null || x.value === undefined ? null : Number(x.value) }));
+  for (const x of items) if (x.v !== null && !(x.v > 0 && x.v <= 20)) throw err('energy.err.u');
   return (ed) => {
     const w = new ModelWriter(ed.W, ed.api, ed.mid);
     return w.run(() => {
-      let id = null;
-      for (const x of ids(w.api, w.mid, 'IFCROOT', true)) { const l = w.api.GetLine(w.mid, x, false); if (l && val(l.GlobalId) === guid) { id = x; break; } }
-      if (id === null) throw err('energy.err.gone');
-      const pset = PSET(String(w.api.GetLine(w.mid, id, false).constructor?.name || '').toUpperCase());
-      if (!pset) throw err('energy.err.kind');
-      const d = w.defNamed(id, pset);
-      if (v === null) {
-        if (!d) return { id };
-        const keep = [], gone = [];
-        for (const h of d.line.HasProperties || []) { const p = w.api.GetLine(w.mid, h.value, false); (val(p?.Name) === 'ThermalTransmittance' ? gone : keep).push(h); }
-        if (!gone.length) return { id };
-        if (!keep.length) { w.dropProduct([d.def]); for (const h of gone) w.dropTree(h.value); w._defs = null; return { id }; }
-        const ps = w.touch(d.def); ps.HasProperties = keep; w.write(ps);
-        for (const h of gone) w.dropTree(h.value);
-        return { id };
+      const byGuid = new Map();
+      for (const x of ids(w.api, w.mid, 'IFCROOT', true)) { const l = w.api.GetLine(w.mid, x, false); if (l) byGuid.set(val(l.GlobalId), x); }
+      let first = null;
+      for (const { guid, v } of items) {
+        const id = byGuid.get(guid);
+        if (id === undefined) throw err('energy.err.gone');
+        first ??= id;
+        const pset = PSET(String(w.api.GetLine(w.mid, id, false).constructor?.name || '').toUpperCase());
+        if (!pset) throw err('energy.err.kind');
+        const d = w.defNamed(id, pset);
+        if (v === null) {
+          if (!d) continue;
+          const keep = [], gone = [];
+          for (const h of d.line.HasProperties || []) { const p = w.api.GetLine(w.mid, h.value, false); (val(p?.Name) === 'ThermalTransmittance' ? gone : keep).push(h); }
+          if (!gone.length) continue;
+          if (!keep.length) { w.dropProduct([d.def]); for (const h of gone) w.dropTree(h.value); w._defs = null; continue; }
+          const ps = w.touch(d.def); ps.HasProperties = keep; w.write(ps);
+          for (const h of gone) w.dropTree(h.value);
+          continue;
+        }
+        // the set this element reads from (shared ones included: the same construction changes everywhere it is used)
+        w.upsertPset(id, pset, [['ThermalTransmittance', 'IFCTHERMALTRANSMITTANCEMEASURE', v]]);
       }
-      // the set this element reads from (shared ones included: the same construction changes everywhere it is used)
-      w.upsertPset(id, pset, [['ThermalTransmittance', 'IFCTHERMALTRANSMITTANCEMEASURE', v]]);
-      return { id };
+      return { id: first };
     });
   };
 }
 
 // ---------------------------------------------------------------- loads
-export function loads(e, uMap, inputs = {}, { solar = null } = {}) {
-  const I = { ...INPUTS, ...inputs };
-  const dT = I.ti - I.te, dTg = I.ti - I.tg, dTs = I.teSummer - I.tiCool;
+export function loads(e, uMap, inputs = {}, { solar = null, roomInputs = null } = {}) {
+  const P = { ...INPUTS, ...inputs };
   return e.rooms.map((r) => {
-    const rows = r.parts.map((p) => { const u = uMap.get(p.id); return { ...p, u: u?.u ?? DEFAULT_U.other, source: u?.source ?? 'default', ua: (u?.u ?? DEFAULT_U.other) * p.area }; });
+    // 0.15 MW.617: a room's own inputs (CadCraft_RoomLoads on the space) win over the project's; `own` lists which ones it has
+    const mine = roomInputs?.get?.(r.id) || null, own = new Set(mine ? Object.keys(mine) : []), I = mine ? { ...P, ...mine } : P;
+    const dT = I.ti - I.te, dTg = I.ti - I.tg, dTs = I.teSummer - I.tiCool;
+    const rows = r.parts.map((p) => { const u = uMap.get(p.id); return { ...p, u: u?.u ?? DEFAULT_U.other, source: u?.source ?? 'default', ua: (u?.u ?? DEFAULT_U.other) * p.area, work: u?.work ?? { rTotal: 1 / DEFAULT_U.other } }; });
     const sum = (exp) => rows.filter((x) => x.exposure === exp).reduce((s, x) => s + x.ua, 0);
     const H = { out: sum('outside'), ground: sum('ground'), vent: RHO_C * I.ach * r.volume };
     const heat = { fabric: H.out * dT, ground: H.ground * dTg, vent: H.vent * dT };
@@ -267,8 +299,108 @@ export function loads(e, uMap, inputs = {}, { solar = null } = {}) {
     const sr = solar?.rooms?.find((x) => x.id === r.id) || null;
     const cool = { fabric: H.out * dTs, vent: H.vent * dTs, people, lights: I.wLights * r.floorArea, equip: I.wEquip * r.floorArea, solar: sr ? sr.peak : 0, at: sr ? sr.peakAt : null };
     cool.total = Math.max(0, cool.fabric + cool.vent + cool.people + cool.lights + cool.equip + cool.solar);
-    return { ...r, rows, H, heat, annual, cool, inputs: I };
+    return { ...r, rows, H, heat, annual, cool, inputs: I, own };
   });
+}
+
+// ---- 0.15 MW.617: the inputs of ONE room, kept on its IfcSpace
+export const ROOM_PSET = 'CadCraft_RoomLoads';
+/** input key → property name in ROOM_PSET, and its limits (the project boxes' own, energy-bim-ui.js LIM). */
+export const ROOM_INPUTS = Object.freeze({ ti: 'HeatingTemperature', tiCool: 'CoolingTemperature', ach: 'AirChanges', perPerson: 'AreaPerPerson', wLights: 'LightsWattsPerArea', wEquip: 'EquipmentWattsPerArea' });
+export const ROOM_LIM = Object.freeze({ ti: [5, 35], tiCool: [15, 35], ach: [0, 20], perPerson: [0, 500], wLights: [0, 50], wEquip: [0, 200] });
+/** The rooms' own inputs: Map(space id → { ti?, tiCool?, … }) for the ids given (a room with none is not in it). */
+export function readRoomInputs(w, spaceIds) {
+  const out = new Map(), byName = Object.entries(ROOM_INPUTS);
+  for (const id of spaceIds) {
+    let ps = null;
+    try { ps = w.readPset(id, ROOM_PSET); } catch { ps = null; }
+    if (!ps) continue;
+    const o = {};
+    for (const [k, name] of byName) { const x = Number(ps[name]); if (ps[name] !== undefined && ps[name] !== null && ps[name] !== '' && Number.isFinite(x) && x >= ROOM_LIM[k][0] && x <= ROOM_LIM[k][1]) o[k] = x; }
+    if (Object.keys(o).length) out.set(id, o);
+  }
+  return out;
+}
+/**
+ * Type room inputs: edits = [{ guid, key (ti | tiCool | ach | perPerson | wLights | wEquip), value (a number, or '' / null to go back to the project's) }].
+ * ONE undo step for all of them (a paste). A value outside the limits refuses the whole change (energy.err.room.range); a guid that is no room, energy.err.gone.
+ */
+export function roomInputsOp(edits) {
+  const list = (edits || []).map((x) => ({ guid: x.guid, key: x.key, v: x.value === '' || x.value === null || x.value === undefined ? null : Number(x.value) }));
+  for (const x of list) {
+    if (!ROOM_INPUTS[x.key]) throw err('energy.err.room.key');
+    if (x.v !== null && !(Number.isFinite(x.v) && x.v >= ROOM_LIM[x.key][0] && x.v <= ROOM_LIM[x.key][1])) throw err('energy.err.room.range');
+  }
+  return (ed) => {
+    const w = new ModelWriter(ed.W, ed.api, ed.mid);
+    return w.run(() => {
+      const byGuid = new Map();
+      for (const x of ids(w.api, w.mid, 'IFCSPACE')) { const l = w.api.GetLine(w.mid, x, false); if (l) byGuid.set(val(l.GlobalId), x); }
+      const done = [];
+      for (const x of list) {
+        const id = byGuid.get(x.guid);
+        if (id === undefined) throw err('energy.err.gone');
+        const name = ROOM_INPUTS[x.key];
+        if (x.v === null) {
+          const d = w.defNamed(id, ROOM_PSET);
+          if (!d) continue;
+          const keep = [], gone = [];
+          for (const h of d.line.HasProperties || []) { const p = w.api.GetLine(w.mid, h.value, false); (val(p?.Name) === name ? gone : keep).push(h); }
+          if (!gone.length) continue;
+          if (!keep.length) { w.dropProduct([d.def]); for (const h of gone) w.dropTree(h.value); w._defs = null; } else { const ps = w.touch(d.def); ps.HasProperties = keep; w.write(ps); for (const h of gone) w.dropTree(h.value); }
+        } else w.upsertPset(id, ROOM_PSET, [[name, 'IFCREAL', x.v]]);
+        done.push(id);
+      }
+      return { id: done[0] ?? null, ids: done };
+    });
+  };
+}
+
+export const FACINGS = Object.freeze(['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']);
+/** 0.14 MW.326: the compass facing of an outward direction n (model axes, +Y = project north) with the site's north turned `northDeg` degrees from +Y (anticlockwise, as IFC TrueNorth); '' when it points up or down. */
+export function facingOf(n, northDeg = 0) {
+  if (!n || Math.hypot(n[0], n[1]) < 0.5) return '';
+  const az = (Math.atan2(n[0], n[1]) * 180 / Math.PI + northDeg + 720) % 360;   // clockwise from north
+  return FACINGS[Math.round(az / 45) % 8];
+}
+/**
+ * 0.14 MW.326: the envelope — one row per bounding piece of every heated room, read from loads()'s own rows (so the rows are what the load
+ * estimate sums: the sum of ua of a room's rows with exposure outside is its H.out). Pieces between two rooms (exposure adjacent, no loss at one
+ * temperature) are left out. → { rows, totals } ; rows: { room, roomId, id, name, kind, exposure, gross, net, facing, tilt, u, source, typed, missing, ua };
+ * totals: { building, byRoom, byFacing } each { area, ua, u (mean), glazing, wall } and windowShare per facing = glazing ÷ (wall + glazing).
+ */
+export function envelopeRows(rooms, { northDeg = 0 } = {}) {
+  const rows = [];
+  for (const r of rooms) for (const p of r.rows) {
+    if (p.exposure === 'adjacent') continue;
+    const kind = kindOf(p.cls, '');
+    const tilt = p.n ? Math.round(Math.acos(Math.max(-1, Math.min(1, p.n[2]))) * 180 / Math.PI) : null;
+    const up = !!p.n && p.n[2] > 0.7, kk = kind === 'floor' && p.exposure === 'ground' ? 'ground' : kind === 'floor' && up ? 'roof' : kind === 'floor' ? 'floor' : kind;   // a slab seen from below the sky is a roof; one over the open air or an unheated space beneath is an exposed floor
+    rows.push({ room: [r.name, r.longName].filter(Boolean).join(' '), roomId: r.id, storey: r.storey ?? null, id: p.id, name: p.name, kind: kk, exposure: p.exposure,
+      gross: p.area + (p.ded || 0), net: p.area, facing: facingOf(p.n, northDeg), tilt, u: p.u, source: p.source, typed: p.source === 'ifc', missing: p.source === 'default', ua: p.ua });
+  }
+  return { rows, missing: rows.filter((x) => x.missing).length, totals: envelopeTotals(rows) };
+}
+/** 0.14 MW.326: totals of envelope rows (all of them, or the ones a filter kept): { building, byRoom, byFacing }, each { area, ua, u (mean), glazing, wall, windowShare }. */
+export function envelopeTotals(rows) {
+  const add = (m, k, x) => { const t = m.get(k) || { area: 0, ua: 0, glazing: 0, wall: 0 }; t.area += x.net; t.ua += x.ua; if (x.kind === 'window') t.glazing += x.net; else if (x.kind === 'wall') t.wall += x.net; m.set(k, t); };
+  const byRoom = new Map(), byFacing = new Map(), building = new Map();
+  for (const x of rows) { add(byRoom, x.roomId, x); if (x.facing) add(byFacing, x.facing, x); add(building, 'all', x); }
+  const fin = (t) => ({ ...t, u: t.area > 0 ? t.ua / t.area : 0, windowShare: t.glazing + t.wall > 0 ? t.glazing / (t.glazing + t.wall) : 0 });
+  const mapOut = (m) => Object.fromEntries([...m].map(([k, v]) => [k, fin(v)]));
+  return { building: fin(building.get('all') || { area: 0, ua: 0, glazing: 0, wall: 0 }), byRoom: mapOut(byRoom), byFacing: mapOut(byFacing) };
+}
+
+const cell = (v) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+/**
+ * Every room's bounding elements, one row each (MW.213). `head` = the nine column headings in order; the callbacks give the
+ * person's words and units; rFactor = R_IP to write R in h·ft²·°F/Btu (U and U × A stay SI, as on screen).
+ */
+export function elementsCsv(rooms, { head, rFactor = 1, areaText = (m2) => m2.toFixed(2), partName = (p) => p.name, exposureName = (x) => x, sourceName = (x) => x, flowName = (x) => x }) {
+  const out = [head];
+  for (const r of rooms) for (const p of r.rows) out.push([[r.name, r.longName].filter(Boolean).join(' '), partName(p), exposureName(p.exposure), areaText(p.area),
+    p.u.toFixed(3), (p.work.rTotal * rFactor).toFixed(3), sourceName(p.source), p.work.flow ? flowName(p.work.flow) : '', p.exposure === 'adjacent' ? '' : p.ua.toFixed(2)]);
+  return '\uFEFF' + out.map((x) => x.map(cell).join(',')).join('\r\n') + '\r\n';
 }
 
 export function degreeDaysCsv(text) {

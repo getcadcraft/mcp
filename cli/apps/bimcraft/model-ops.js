@@ -13,20 +13,36 @@
  * Every op ends by bringing the walls it may have changed up to date (model-walls.js regenWalls): joins, heights that
  * follow a level, quantities.
  */
+import { syncWallFinishCoverings } from './finishes/wall-finishes.js';   // 0.10 BK.25-28 (bim-finishes-10)
 import { writeAssembly, validateAssembly, assertAssembliesEditable } from './wall-assemblies.js';
 import { readMaterials } from './project-materials.js';
 import { syncWallDimensions } from './wall-dimensions.js';
+import { syncPlanAnnos } from './plan-annos.js';   // 0.12.2 FX.717: dimensions between any points, spot levels, text: they follow the elements
+import { syncClassDefaults } from './classify-model.js';   // 0.10 BK.94: default classification codes by class follow every change
 import { ModelWriter } from './model-write.js';
+import { pinSkipped } from './pin-core.js';   // MW.315
 import { readLevels, addLevel, setLevel } from './model-levels.js';
+import { loopAt, labelPoint, ceilingLoop } from './model-rooms.js';   // 0.12 DOME.28
 import { addWall, updateWall, deleteWalls, regenWalls, readWalls, wallLevelsPassed, regenAttached, wallShapeHooks } from './model-walls.js';
-import { addOpening, updateOpening, deleteOpenings, readOpenings, regenOpenings, adoptLibraryOpenings } from './model-openings.js';
+import { siteOf } from './daylight-bim-sky.js';   // 0.13 MW.113: the project's place, for a window's sunshade
+import { readStyles, writeStyles, cleanStyle, cleanName, freeName } from './opening-styles.js';   // 0.14 MW.563
+import { addOpening, updateOpening, deleteOpenings, readOpenings, regenOpenings, adoptLibraryOpenings, addNiche, updateNiche, deleteNiches, readNiches } from './model-openings.js';
 import { syncDerived, readDerived, storeyLoops, addFloor, addCeiling, addRoof, updateDerived, deleteDerived } from './model-slabs.js';
 import { wallPath } from './model-tools.js';
 import { val } from './ifc-util.js';
 import { t as tr } from './i18n.js';
 import { readReportAs } from './report-as-core.js';   // 0.9 D8.12-C
+import { readRoofWindows, removeRoofWindowsIn } from './roof-window.js';   // 0.14 MW.221: they are windows in the schedules
 import { syncResidential } from './res-follow.js';   // 0.5 part 4 track RC: wall framing follows its doors and windows
 import { holdPlan } from './wall-tools.js';   // 0.9 WT.3 / WT.7: the Hold block (locks) after a wall change
+import { syncSpaces } from './spaces-sync.js';
+import { syncPlacedRooms } from './room-lookup.js';   // 0.10 BK.22 (bk-r3-types-10): devices, plan symbols and linked assets know the room they stand in after every change   // 0.10 (bk-tools-a-10): model groups, area boundaries, areas, tags, shafts and vertical openings follow every change
+import { ensureNumbers } from './element-numbers.js';   // MW.492: every element has its own short number
+import { syncBeamCuts } from './model-beams.js';   // MW.271: beams stop at column faces after any change
+import { syncFamilyHosts } from './family-host.js';   // DC.123: a family hosted on a floor, roof, wall or reference plane follows it when it moves
+
+/** MW.286: functions (writer, [new GlobalIds]) called inside every op after it wrote, before it ends: design options mark the elements made while an option is edited. */
+export const commitHooks = [];
 
 /** Wrap a writing function as an op: a fresh writer on the editor's model, one journal. */
 export function op(fn) {
@@ -35,14 +51,24 @@ export function op(fn) {
     const w = new ModelWriter(ed.W, ed.api, ed.mid);
     let n = 0;
     const fresh = w.guid.bind(w);
-    w.guid = () => { if (n < seq.length) return seq[n++]; const g = fresh(); seq.push(g); n++; return g; };
+    const made = [];   // MW.286: the GlobalIds this run handed out
+    w.guid = () => { let g; if (n < seq.length) g = seq[n++]; else { g = fresh(); seq.push(g); n++; } made.push(val(g)); return g; };
     return w.run(writer => {
       assertAssembliesEditable(writer); readMaterials(writer);
       const result = fn(writer);
+      for (const h of commitHooks) { try { h(writer, made.slice()); } catch (e) { /* an option mark never stops a change */ } }
       // 2026-11-02: a Library door / window standing where a wall now runs goes into it (placed first, the wall drawn after)
       const took = adoptLibraryOpenings(writer);
       if (took.length) afterOpenings(writer, took);
       syncWallDimensions(writer);
+      syncPlanAnnos(writer);
+      syncClassDefaults(writer);
+      syncSpaces(writer);
+      syncWallFinishCoverings(writer);   // 0.10 bim-finishes-10: the finish coverings follow a wall that moved, changed type or went (nothing when the file has none)
+      syncPlacedRooms(writer);
+      syncFamilyHosts(writer);   // DC.123
+      syncBeamCuts(writer);   // MW.271
+      try { ensureNumbers(writer); } catch (e) { /* MW.492: numbering never stops a change */ }
       return result;
     });
   };
@@ -87,6 +113,7 @@ function settle(w, storeys, force = null) {
 /** For ops written elsewhere (model-trim.js, 0.6): the same follow-ups as this file's own wall changes. */
 export const afterWallMoveFor = (w, before, ops0, guids) => afterWallMove(w, before, ops0, guids, false);
 export const settleFor = (w, storeys, force = null) => settle(w, storeys, force);
+export const afterOpeningsFor = (w, guids) => afterOpenings(w, guids);   // MW.244 (match-props.js, copy-to-levels.js)
 
 /** Edit a project type and all its instances as one undoable transaction. */
 export function saveWallAssembly(input, assign = []) {
@@ -184,13 +211,13 @@ export function copyLevel({ from, to, newLevel: spec = null }) {
       const top = x.topLevel ? levels.findIndex((l) => l.guid === x.topLevel) : -1;
       const nt = top >= 0 ? levels[top + (di - si)] : null;
       const [g] = fresh(w, x.guid);
-      const r = addWall(w, { storey: dst, a: x.a, b: x.b, typeKey: x.typeKey, baseOffset: x.baseOffset, topLevel: nt ? nt.guid : '', topOffset: nt ? x.topOffset : 0, height: nt ? 0 : x.height, extSide: x.extSide, guid: g, bulge: x.bulge || 0, justification: x.justification });
+      const r = addWall(w, { storey: dst, a: x.a, b: x.b, typeKey: x.typeKey, baseOffset: x.baseOffset, topLevel: nt ? nt.guid : '', topOffset: nt ? x.topOffset : 0, height: nt ? 0 : x.height, extSide: x.extSide, guid: g, bulge: x.bulge || 0, justification: x.justification, ...(x.ts ? { taper: { ts: x.ts, te: x.te, fix: x.fix } } : {}) });
       made.set(r.guid, r.id); map.set(x.guid, r.guid);
     }
     let openings = 0;
     for (const o of readOpenings(w, src, walls)) {
       const [g, og] = fresh(w, o.guid, 2);
-      const r = addOpening(w, { wall: map.get(o.wallGuid), typeKey: o.typeKey, family: o.family, values: o.values, sizeName: o.sizeName, offset: o.offset, width: o.width, height: o.height, sill: o.sill, hand: o.hand, face: o.face, guid: g, openingGuid: og });
+      const r = addOpening(w, { wall: map.get(o.wallGuid), typeKey: o.typeKey, family: o.family, values: o.values, sizeName: o.sizeName, offset: o.offset, width: o.width, height: o.height, sill: o.sill, hand: o.hand, face: o.face, detail: o.detail, style: o.style, guid: g, openingGuid: og });
       made.set(r.guid, r.id); openings++;
     }
     settle(w, [dst]);
@@ -199,6 +226,15 @@ export function copyLevel({ from, to, newLevel: spec = null }) {
     let floors = 0, ceilings = 0;
     for (const f of D.floors.filter((x) => x.storey === src)) { const [g] = fresh(w, f.guid); const r = addFloor(w, { storey: dst, seed: f.seed, mode: f.mode, kind: f.kind, thickness: f.thickness, offset: f.offset, guid: g }); made.set(r.guid, r.id); floors++; }
     for (const c of D.ceilings.filter((x) => x.storey === src)) { const [g] = fresh(w, c.guid); const r = addCeiling(w, { storey: dst, seed: c.seed, mode: c.mode, height: c.height, thickness: c.thickness, guid: g }); made.set(r.guid, r.id); ceilings++; }
+    // walls-shape-10 (WT.6): each wall's profile, slant and wall openings go with it; an attachment goes to the copied floor or ceiling
+    // (a roof is not copied: that link is dropped)
+    const hooks = wallShapeHooks();
+    if (hooks?.copy) {
+      const D2 = readDerived(w), wo = hooks.openings(w, walls), touched = [];
+      const attach = (g) => { const hit = keep.get(g)?.[0]; return hit && [...D2.floors, ...D2.ceilings].some((x) => x.guid === hit) ? hit : ''; };
+      for (const x of walls) if ((x.shape || wo.some((o) => o.wallGuid === x.guid)) && hooks.copy(w, x, map.get(x.guid), { guidFor: (k) => fresh(w, 'wo:' + k)[0], attach, openings: wo })) touched.push(map.get(x.guid));
+      if (touched.length) regenWalls(w, dst, touched);
+    }
     const ids = [...made.values()];
     return { id: ids[ids.length - 1], ids, made, counts: { walls: walls.length, openings, floors, ceilings } };
   });
@@ -234,12 +270,12 @@ export function changeWall(guid, changes, opts = {}) {
     const ops0 = readOpenings(w, null, before);
     const r = updateWall(w, guid, changes, opts);
     // 0.9 WT.3 / WT.7: a wall that moved keeps its locks (the walls held to it follow; a lock it would break refuses the change)
-    if (changes.a || changes.b || changes.typeKey || changes.justification || changes.extSide) {
+    if (changes.a || changes.b || changes.typeKey || changes.justification || changes.extSide || changes.taper !== undefined) {
       const after = readWalls(w), done = new Map(r.guids.map((g) => [g, after.find((x) => x.guid === g)]).filter(([, x]) => x).map(([g, x]) => [g, { a: x.a, b: x.b }]));
       const more = holdPlan(w, before, done, [guid]);
       for (const [g, m] of more) if (!done.has(g)) { updateWall(w, g, { a: m.a, b: m.b }, { carryJoined: false }); r.guids.push(g); }
     }
-    afterWallMove(w, before, ops0, r.guids, !!changes.typeKey);
+    afterWallMove(w, before, ops0, r.guids, !!changes.typeKey || changes.taper !== undefined);   // FX.1069: a taper change makes the hosted doors and windows again
     settle(w, [wall.storey], r.guids);
     return { id: w.byGuid(guid), ids: [w.byGuid(guid)] };
   });
@@ -282,17 +318,43 @@ export function changeWalls(guids, changes) {
   return op((w) => {
     const all = readWalls(w), ops0 = readOpenings(w, null, all);
     const storeys = new Set();
+    let skipped = 0, last = null;
     for (const g of guids) {
       const wall = all.find((x) => x.guid === g);
       if (!wall) continue;
-      updateWall(w, g, changes, { carryJoined: false });
+      try { updateWall(w, g, changes, { carryJoined: false }); }
+      catch (e) { if (e.key === 'model.pin.err.prop') { skipped++; last = e; continue; } throw e; }   // MW.315: a pinned wall keeps its heights: it is left out, the others change
       storeys.add(wall.storey);
     }
-    afterWallMove(w, all, ops0, guids, !!changes.typeKey);
+    if (last && !storeys.size) throw last;   // every wall of the change was pinned: refused, with the reason
+    pinSkipped.n = skipped;
+    afterWallMove(w, all, ops0, guids, !!changes.typeKey || changes.taper !== undefined);
     settle(w, storeys, guids);
     const ids = guids.map((g) => w.byGuid(g)).filter(Boolean);
     return { id: ids[0] ?? null, ids };
   });
+}
+/**
+ * 0.10 BK.7 (wall-typeswap.js): give several walls another type INSIDE an op that is already running (the swap and its report are one
+ * undo step). Each wall is changed as changeWall changes one: its location line stays, the walls joined to it follow at the corners
+ * (FX.65) and its locks hold (WT.3 / WT.7); then the doors and windows, joins, rooms and quantities follow once for all of them.
+ */
+export function retypeWallsIn(w, guids, typeKey) {
+  const before = readWalls(w), ops0 = readOpenings(w, null, before);
+  const touched = new Set(), storeys = new Set();
+  for (const g of guids) {
+    const wall = before.find((x) => x.guid === g);
+    if (!wall) continue;
+    const was = readWalls(w), r = updateWall(w, g, { typeKey });
+    const now = readWalls(w), done = new Map(r.guids.map((x) => [x, now.find((y) => y.guid === x)]).filter(([, x]) => x).map(([x, y]) => [x, { a: y.a, b: y.b }]));
+    for (const [g2, m] of holdPlan(w, was, done, [g])) if (!done.has(g2)) { updateWall(w, g2, { a: m.a, b: m.b }, { carryJoined: false }); r.guids.push(g2); }
+    for (const x of r.guids) touched.add(x);
+    storeys.add(wall.storey);
+  }
+  afterWallMove(w, before, ops0, [...touched], true);
+  settle(w, storeys, [...touched]);
+  const ids = guids.map((g) => w.byGuid(g)).filter(Boolean);
+  return { id: ids[0] ?? null, ids };
 }
 
 /** Put a door or window in a wall: { wall (GlobalId), typeKey, offset, width, height, sill, hand, face }. */
@@ -329,6 +391,25 @@ export function changeOpening(guid, changes) {
     return { id, ids: [id] };
   });
 }
+/** MW.46: a niche into a wall. → { id, ids, made, depth, held } (held: the depth was changed to fit the wall's back). */
+export function placeNiche(spec) {
+  const s = { ...spec };
+  return op((w) => {
+    if (!s.guid) s.guid = val(w.guid());
+    const r = addNiche(w, s);
+    afterOpenings(w, [s.wall]);
+    return { id: r.id, ids: [r.id], made: new Map([[r.guid, r.id]]), depth: r.depth, held: r.held };
+  });
+}
+/** MW.46: change a niche (offset, sizes, depth, face, wall). */
+export function changeNiche(guid, changes) {
+  return op((w) => {
+    const r = updateNiche(w, guid, changes);
+    afterOpenings(w, r.walls);
+    const id = w.byGuid(guid);
+    return { id, ids: [id], depth: r.depth, held: r.held };
+  });
+}
 /** The same change to several doors / windows (Properties with many picked): one undo step. */
 export function changeOpenings(guids, changes) {
   return op((w) => {
@@ -343,8 +424,8 @@ export function changeOpenings(guids, changes) {
 /** Delete doors and windows; their walls close up. */
 export function removeOpenings(guids) {
   return op((w) => {
-    const r = deleteOpenings(w, guids);
-    afterOpenings(w, r.walls);
+    const r = deleteOpenings(w, guids), rn = deleteNiches(w, guids);
+    afterOpenings(w, [...new Set([...r.walls, ...rn.walls])]);
     return { id: null, ids: [] };
   });
 }
@@ -352,8 +433,9 @@ export function removeOpenings(guids) {
 export function removeElements({ walls = [], openings = [], derived = [] }) {
   return op((w) => {
     const storeys = new Set(), hosts = new Set();
-    if (derived.length) deleteDerived(w, derived);
-    if (openings.length) for (const g of deleteOpenings(w, openings).walls) hosts.add(g);
+    if (derived.length) removeRoofWindowsIn(w, readRoofWindows(w).filter((x) => derived.includes(x.roof)).map((x) => x.guid));   // 0.14 MW.221: a roof takes its windows
+    if (derived.length) for (const st of deleteDerived(w, derived)) storeys.add(st);   // 0.12 #1987: a room under a deleted ceiling grows back
+    if (openings.length) { for (const g of deleteOpenings(w, openings).walls) hosts.add(g); for (const g of deleteNiches(w, openings).walls) hosts.add(g); }
     if (walls.length) for (const s of deleteWalls(w, walls).storeys) storeys.add(s);
     const all = readWalls(w);
     for (const g of hosts) { const x = all.find((y) => y.guid === g); if (x) storeys.add(x.storey); }
@@ -367,7 +449,9 @@ export function placeFloor(spec) {
   const s = { ...spec };
   return op((w) => {
     if (!s.guid) s.guid = val(w.guid());
-    const r = addFloor(w, { ...s, storey: storeyId(w, s.storey) });
+    const st = storeyId(w, s.storey);
+    const r = addFloor(w, { ...s, storey: st });
+    syncDerived(w, st);   // 0.12 #1987: the room over it is bounded by it
     return { id: r.id, ids: [r.id], made: new Map([[r.guid, r.id]]) };
   });
 }
@@ -375,8 +459,35 @@ export function placeCeiling(spec) {
   const s = { ...spec };
   return op((w) => {
     if (!s.guid) s.guid = val(w.guid());
-    const r = addCeiling(w, { ...s, storey: storeyId(w, s.storey) });
+    const st = storeyId(w, s.storey);
+    const r = addCeiling(w, { ...s, storey: st });
+    syncDerived(w, st);   // 0.12 #1987: the room under it is as tall as the ceiling now, and bounded by it
     return { id: r.id, ids: [r.id], made: new Map([[r.guid, r.id]]) };
+  });
+}
+/**
+ * 0.12 DOME.28: "Fill the rooms": a ceiling in every room of a level that has none over it yet (a ceiling by room, by building or by outline that holds
+ * the room's label point counts as one). One undo step; redo makes the same ceilings (GlobalIds are fixed the first time).
+ * → { id, ids, made, count, skipped } — refusals: model.err.noroom (no room on the level), model.err.ce.allhave (every room has one).
+ */
+export function placeCeilings(spec) {
+  const s = { ...spec }, fixed = [];
+  return op((w) => {
+    const st = storeyId(w, s.storey), L = storeyLoops(w, st), have = readDerived(w).ceilings.filter((c) => c.storey === st);
+    if (!L.rooms.length) throw Object.assign(new Error('model.err.noroom'), { key: 'model.err.noroom' });
+    const made = new Map(), made_ids = [];
+    let skipped = 0, n = 0;
+    for (const room of L.rooms) {
+      const at = labelPoint(room.poly);
+      if (have.some((c) => { const lp = ceilingLoop(c, L); return lp && loopAt([lp], at) !== null; })) { skipped++; continue; }
+      const guid = fixed[n] ||= val(w.guid());
+      n++;
+      const r = addCeiling(w, { storey: st, seed: at, mode: 'room', height: s.height, thickness: s.thickness, typeKey: s.typeKey || '', guid });
+      made.set(r.guid, r.id); made_ids.push(r.id);
+    }
+    if (!n) throw Object.assign(new Error('model.err.ce.allhave'), { key: 'model.err.ce.allhave' });
+    syncDerived(w, st);
+    return { id: made_ids[0], ids: made_ids, made, count: n, skipped };
   });
 }
 /** A roof over the building whose walls are on `storey` (GlobalId), around the point `seed`. */
@@ -456,7 +567,94 @@ export function snapshotModel(ed) {
   const walls = readWalls(w);
   let reported = null;
   try { reported = readReportAs(ed.api, ed.mid); } catch (e) { reported = null; }   // 0.9 D8.12-C: elements reported as another class
-  return { levels: readLevels(w), walls, openings: readOpenings(w, null, walls), derived: readDerived(w), unitMm: w.unitMm, v4: w.v4, reported };
+  for (const h of wallShapeHooks()?.openings?.(w, walls) || []) { const x = walls.find((q) => q.id === h.wall); if (x) (x.holes ||= []).push(h); }   // MW.266: the holes with no door or window, on their wall
+  return { levels: readLevels(w), walls, openings: readOpenings(w, null, walls), roofWindows: readRoofWindows(w), niches: readNiches(w, null, walls), site: siteOf(ed.api, ed.mid), derived: readDerived(w), unitMm: w.unitMm, v4: w.v4, reported };
 }
 /** The rooms and building outlines of a level, from its walls now (the plan's labels and the tools' hover). */
-export function loopsOf(ed, storey) { return storeyLoops(new ModelWriter(ed.W, ed.api, ed.mid), storey); }
+/** A level's room loops (storeyLoops), kept while the model's lines are unchanged (#1995: a set of sheets read every level's loops twice,
+ *  for the plans and again for the schedules: 6 s at 3,400 walls). Keyed by the IfcFile and its version; nobody changes a result. */
+const loopMemo = new WeakMap();
+export function loopsOf(ed, storey) {
+  const f = ed?.api?.file?.(ed.mid) || null;
+  if (!f) return storeyLoops(new ModelWriter(ed.W, ed.api, ed.mid), storey);
+  let m = loopMemo.get(f);
+  if (!m || m.v !== f.version) loopMemo.set(f, (m = { v: f.version, by: new Map() }));
+  if (!m.by.has(storey)) m.by.set(storey, storeyLoops(new ModelWriter(ed.W, ed.api, ed.mid), storey));
+  return m.by.get(storey);
+}
+
+// ---------------------------------------------------------------------------------------- 0.14 MW.563: named door and window styles
+const sErr = (key) => Object.assign(new Error(key), { key });
+const usersOf = (w, id) => readOpenings(w, null, readWalls(w)).filter((o) => o.style === id);
+/** Every element that follows style `id` takes its settings again (one change). */
+function restyle(w, id) {
+  const users = usersOf(w, id), hosts = new Set();
+  for (const o of users) for (const h of updateOpening(w, o.guid, { style: id }).walls) hosts.add(h);
+  afterOpenings(w, [...hosts]);
+  return users;
+}
+const nameFree = (list, name, except = '') => { if (!name) throw sErr('ostyle.err.name'); if (list.some((x) => x.id !== except && x.name.toLowerCase() === name.toLowerCase())) throw sErr('ostyle.err.used'); };
+/** Make a style of one door's or window's settings and put it on that element. */
+export function saveOpeningStyle(guid, name) {
+  return op((w) => {
+    const list = readStyles(w), cur = readOpenings(w, null, readWalls(w)).find((x) => x.guid === guid);
+    if (!cur || cur.library) throw sErr('ostyle.err.none');
+    const nm = cleanName(name); nameFree(list, nm);
+    const st = cleanStyle({ id: 'ostyle-' + val(w.guid()), name: nm, kind: cur.kind, typeKey: cur.typeKey, detail: cur.detail || {}, width: cur.width, height: cur.height, sill: cur.kind === 'window' ? cur.sill : null });
+    if (!st) throw sErr('ostyle.err.none');
+    writeStyles(w, [...list, st]);
+    afterOpenings(w, updateOpening(w, guid, { style: st.id }).walls);
+    const id = w.byGuid(guid);
+    return { id, ids: [id], style: st.id };
+  });
+}
+/** Change a style (name, type, settings, start sizes): every element that follows it takes the new settings, one undo step. */
+export function editOpeningStyle(styleId, changes) {
+  return op((w) => {
+    const list = readStyles(w), cur = list.find((x) => x.id === styleId);
+    if (!cur) throw sErr('ostyle.err.none');
+    const ch = changes || {};
+    const next = cleanStyle({ ...cur, ...ch, detail: ch.detail !== undefined ? { ...(cur.typeKey === (ch.typeKey ?? cur.typeKey) ? cur.detail || {} : {}), ...(ch.detail || {}) } : (cur.typeKey === (ch.typeKey ?? cur.typeKey) ? cur.detail : {}), kind: cur.kind, id: cur.id, name: ch.name !== undefined ? ch.name : cur.name });
+    if (!next) throw sErr(ch.name !== undefined && !cleanName(ch.name) ? 'ostyle.err.name' : 'ostyle.err.none');
+    nameFree(list, next.name, cur.id);
+    writeStyles(w, list.map((x) => (x.id === cur.id ? next : x)));
+    const users = restyle(w, cur.id), ids = users.map((o) => w.byGuid(o.guid)).filter(Boolean);
+    return { id: ids[0] ?? null, ids, count: users.length };
+  });
+}
+/** A copy of a style under a free name (nothing follows it yet). */
+export function copyOpeningStyle(styleId) {
+  return op((w) => {
+    const list = readStyles(w), cur = list.find((x) => x.id === styleId);
+    if (!cur) throw sErr('ostyle.err.none');
+    writeStyles(w, [...list, { ...cur, id: 'ostyle-' + val(w.guid()), name: freeName(cleanName(cur.name + ' copy'), list) }]);
+    return { id: null, ids: [] };
+  });
+}
+/** Delete a style; the elements that followed it keep their settings and are free of it. */
+export function deleteOpeningStyle(styleId) {
+  return op((w) => {
+    const list = readStyles(w);
+    if (!list.some((x) => x.id === styleId)) throw sErr('ostyle.err.none');
+    const users = usersOf(w, styleId);
+    for (const o of users) updateOpening(w, o.guid, { style: null });
+    writeStyles(w, list.filter((x) => x.id !== styleId));
+    const ids = users.map((o) => w.byGuid(o.guid)).filter(Boolean);
+    return { id: ids[0] ?? null, ids };
+  });
+}
+/** Read styles from a cleaned file (parseStyleFile): a name in use is kept beside as "name (2)" ('both') or replaced ('replace'; its elements follow). */
+export function importOpeningStyles(styles, onUsed = 'both') {
+  return op((w) => {
+    let list = readStyles(w), changed = false;
+    for (const s of styles) {
+      const used = list.find((x) => x.name.toLowerCase() === s.name.toLowerCase());
+      if (used && onUsed === 'replace' && used.kind === s.kind) { list = list.map((x) => (x === used ? { ...s, id: used.id } : x)); changed = true; continue; }
+      const st = cleanStyle({ ...s, id: 'ostyle-' + val(w.guid()), name: used ? freeName(s.name, list) : s.name });
+      if (st) list.push(st);
+    }
+    writeStyles(w, list);
+    for (const x of list) if (usersOf(w, x.id).length && changed) restyle(w, x.id);
+    return { id: null, ids: [] };
+  });
+}

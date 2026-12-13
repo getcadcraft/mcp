@@ -6,10 +6,17 @@
  *
  *   cadcraft info <file…>                        a drawing (.dwg .dxf), an IFC model, a takeoff (.takeoff.json) or a PDF
  *   cadcraft run <script.scr|.lsp> <drawing> (-o <out.dwg|.dxf> | --in-place) [--version 2018]
- *   cadcraft convert <in.dwg|.dxf> <out.dwg|.dxf> [--version 2018] [--format dwg|dxf2000|dxf]
+  cadcraft run <script> <drawing…> <folder> [--to dwg|dxf]   many drawings; or <drawing…> --in-place; exit 0 all passed, 1 some failed
+ *   cadcraft run <script> <drawing…> (<folder> [--to dwg|dxf] | --in-place)  (many drawings, one exit code: 0 all passed, 1 some failed, 2 usage)
+ *   cadcraft convert <in.dwg|.dxf> <out.dwg|.dxf> [--version 2018] [--format dwg|dxf2000|dxf2004..dxf2018|dxf2018b|dxf]
  *   cadcraft convert <in…> <folder> --to dwg|dxf  (several at once; 0.7 MCP-HEADLESS)
  *   cadcraft plot <drawing> <out.pdf|.svg> [--layout <name> | --all] [--paper iso-a3] [--portrait] [--scale 1:50|fit] [--color] [--pen 0.25]
  *   cadcraft plot <drawing…> <folder> [--to pdf|svg]
+ *   cadcraft plot <model.ifc> <out.pdf|.svg> [--level <name>] [--paper a3|a4|letter|tabloid] [--scale 1:50]   (one level's plan, no window)
+ *   cadcraft plot <model.ifc> <out.pdf> --all-levels [--levels "L1,L2"] [--skip-empty] [--prefix A- --start 101]   (a numbered sheet per level, one PDF)
+ *   cadcraft plot <model.ifc> <out.png>                                                                (the same plan as a picture, no lettering)
+ *   cadcraft bim <script.json> [--from model.ifc] -o <out.ifc> [--usd out.usdz] [--png out.png [--view iso]] [--plan out.pdf] [--overwrite]
+ *                                                {"new":{"levels":2},"steps":[{"tool":"walls_add","args":{...}}]}: build an IFC model with no window (0.11 GH.6)
  *   cadcraft check <drawing…> --rules <rules.json>
  *   cadcraft convert <manual.partcraft-manual.json> <out.pdf|.svg|.html> [--instructions] [--view <name>] [--paper a4] [--layout sheet]
  *   cadcraft count <drawing> (--block <name> | --text <text> | --layer <layer> [--type CIRCLE]) [--sheet <name>] [--drawing]
@@ -23,6 +30,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { CadSession, extOf } from './headless/cad.mjs';
 import { writeFileAtomic } from './headless/paths.mjs';
 import { PACKAGE_VERSION } from './headless/apps.mjs';
@@ -31,14 +39,19 @@ const USAGE = `cadcraft ${PACKAGE_VERSION} — the CadCraft apps from the comman
 
   cadcraft info <file…>                      .dwg .dxf · .ifc · .takeoff.json · .civilcraft.json · .partcraft.json · .pdf
   cadcraft run <script.scr|.lsp> <drawing> (-o <out.dwg|.dxf> | --in-place) [--version 2018]
-  cadcraft convert <in> <out.dwg|.dxf> [--version 2000|2004|2007|2010|2013|2018] [--format dwg|dxf2000|dxf]
+  cadcraft convert <in> <out.dwg|.dxf> [--version 2000|2004|2007|2010|2013|2018] [--format dwg|dxf2000|dxf2004..dxf2018|dxf2018b|dxf]
   cadcraft convert <site.civilcraft.json|points.csv> <out.xml>   LandXML 1.2 (CivilCraft)
   cadcraft convert <part.partcraft.json> <out.stl|.3mf|.step|.usdz|.usda|.usdc>   a PartCraft part, built (STEP faceted)
   cadcraft convert <manual.partcraft-manual.json> <out.pdf|.svg|.html> [--instructions] [--view <name>] [--paper a4|a3|letter|tabloid] [--layout sheet]
                                              a PartCraft manual: its views as line art, the interactive 3D file, or its instructions
   cadcraft count <drawing> (--block <name> | --text <text> | --layer <layer> [--type CIRCLE]) [--sheet <name>] [--drawing]
                                              TakeoffCraft's exact count on a DWG / DXF (a sheet: what it shows; --drawing: every object once)
+  cadcraft plot <model.ifc> <out.pdf> --all-levels [--levels "L1,L2"] [--skip-empty] [--prefix A- --start 101]   a numbered plan sheet per level, one PDF
   cadcraft plot <drawing> <out.pdf|.svg> [--layout <sheet> | --all] [--paper iso-a3] [--portrait] [--scale 1:50|fit] [--color] [--pen 0.25]
+  cadcraft bim <script.json> [--from model.ifc] -o <out.ifc> [--usd out.usda|.usdc|.usdz] [--png out.png [--view iso|top|front|back|left|right]] [--plan out.pdf|.svg|.png [--level <name>]] [--overwrite]
+                                             build or change an IFC model from a JSON script of BimCraft's edit tools, no window; save it, a picture, OpenUSD, a plan
+  cadcraft fixup <set.json|id> <in.ifc…> <out.ifc|folder> [--inputs <json>] [--overwrite]
+                                             an IFC fix-up (move-origin, keep-only, remove-sets, merge, split-storeys, change-unit, new-ids, header-only) or a saved set, to a NEW file
   cadcraft check <drawing…> --rules <rules.json>
 
   Several files: cadcraft convert <in…> <folder> --to dwg|dxf · cadcraft plot <in…> <folder> [--to pdf|svg]
@@ -50,7 +63,7 @@ const USAGE = `cadcraft ${PACKAGE_VERSION} — the CadCraft apps from the comman
 `;
 
 class Usage extends Error {}
-const FLAGS_WITH_VALUE = new Set(['-o', '--out', '--version', '--format', '--layout', '--paper', '--scale', '--pen', '--rules', '--to', '--view', '--block', '--text', '--layer', '--type', '--sheet']);
+const FLAGS_WITH_VALUE = new Set(['-o', '--out', '--version', '--format', '--layout', '--paper', '--scale', '--pen', '--rules', '--to', '--view', '--block', '--text', '--layer', '--type', '--sheet', '--level', '--levels', '--prefix', '--start', '--from', '--usd', '--png', '--plan', '--inputs']);
 
 function parse(argv) {
   const pos = [], f = {};
@@ -65,7 +78,7 @@ function parse(argv) {
   return { pos, f };
 }
 
-const KNOWN = { info: [], run: ['-o', '--in-place', '--version', '--format'], convert: ['--version', '--format', '--to', '--instructions', '--view', '--paper', '--layout'], count: ['--block', '--text', '--layer', '--type', '--sheet', '--drawing', '--include-hidden'], plot: ['--layout', '--all', '--paper', '--portrait', '--scale', '--color', '--pen', '--to'], check: ['--rules'], tools: [], merge: ['-o'] };
+const KNOWN = { info: [], run: ['-o', '--in-place', '--version', '--format', '--to'], convert: ['--version', '--format', '--to', '--instructions', '--view', '--paper', '--layout'], count: ['--block', '--text', '--layer', '--type', '--sheet', '--drawing', '--include-hidden'], plot: ['--layout', '--all', '--paper', '--portrait', '--scale', '--color', '--pen', '--to', '--level', '--all-levels', '--levels', '--skip-empty', '--prefix', '--start'], check: ['--rules'], tools: [], merge: ['-o'], bim: ['-o', '--from', '--usd', '--png', '--plan', '--view', '--level', '--all-levels', '--levels', '--skip-empty', '--prefix', '--start', '--overwrite'], fixup: ['--inputs', '--overwrite'] };
 
 function readIn(p) {
   if (!fs.existsSync(p)) throw new Problem('There is no file ' + p + '.');
@@ -84,9 +97,9 @@ function targetFormat(out, f) {
   const ext = extOf(out);
   if (!['dwg', 'dxf'].includes(ext)) throw new Usage('The output must end in .dwg or .dxf: ' + out);
   const format = f['--format'] || (ext === 'dxf' ? 'dxf2000' : 'dwg');
-  if (!['dwg', 'dxf2000', 'dxf'].includes(format)) throw new Usage('--format is dwg, dxf2000 or dxf (R12).');
+  if (!['dwg', 'dxf', ...['2000', '2004', '2007', '2010', '2013', '2018'].flatMap((v) => ['dxf' + v, 'dxf' + v + 'b'])].includes(format)) throw new Usage('--format is dwg, dxf (R12), dxf2000 to dxf2018 (text) or dxf2000b to dxf2018b (binary).');   // ORS3.4
   if ((format === 'dwg') !== (ext === 'dwg')) throw new Usage('--format ' + format + ' writes a .' + (format === 'dwg' ? 'dwg' : 'dxf') + ' file.');
-  const version = f['--version'] || '2018';
+  const version = f['--version'] || (/^dxf2000b?$/.test(format) ? '2000' : '2018');   // ORS3.4: DXF 2000 stays the default for a .dxf
   if (!['2000', '2004', '2007', '2010', '2013', '2018'].includes(String(version).replace(/^R/i, ''))) throw new Usage('--version is 2000, 2004, 2007, 2010, 2013 or 2018.');
   return { format, version: String(version).replace(/^R/i, '') };
 }
@@ -94,10 +107,41 @@ function targetFormat(out, f) {
 const kb = (n) => (n < 1024 ? n + ' bytes' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB');
 
 const commands = {
+  /** 0.14 MW.432: an IFC fix-up (cc-ifc fixups.js, the engine BimCraft's IFC fix-ups panel runs) or a saved set, on IFC files; the source is never written. */
+  async fixup(pos, f, out) {
+    if (pos.length < 3) throw new Usage('cadcraft fixup <set.json|fix-up id> <in.ifc…> <out.ifc|folder> [--inputs \'{"storey":"Level 2"}\'] [--overwrite]');
+    const [what, ...rest] = pos, target = rest.pop(), ins = rest;
+    const { libDir } = await import('./headless/apps.mjs');
+    const eng = await import(pathToFileURL(path.join(libDir('ifc'), 'fixups.js')).href);
+    const files = ins.map((p) => { if (!fs.existsSync(p)) throw new Error(p + ': no such file.'); return { name: path.basename(p), bytes: new Uint8Array(fs.readFileSync(p)) }; });
+    let inputs = {};
+    if (f['--inputs']) { try { inputs = JSON.parse(f['--inputs']); } catch (e) { throw new Usage('--inputs is a JSON object.'); } }
+    let r;
+    if (/\.json$/i.test(what) && fs.existsSync(what)) {
+      const set = eng.parseSet(fs.readFileSync(what, 'utf8'));
+      if (set.error) throw new Error(what + ': not a fix-up set file.');
+      r = eng.runSet(set, files);
+    } else r = eng.run(what, files, inputs);
+    if (!r.ok) { out.json = { ok: false, refused: r.refused }; out.err.push('refused: ' + r.refused.code + ' ' + JSON.stringify(r.refused)); return 1; }
+    const lines = r.report.lines.map((l) => l.code + ' ' + JSON.stringify(Object.fromEntries(Object.entries(l).filter(([k]) => k !== 'code'))));
+    if (!r.files.length || r.none) { out.json = { ok: true, written: [], report: r.report.lines }; out.text.push('nothing to change', ...lines); return 0; }
+    const several = r.files.length > 1;
+    const written = [];
+    if (several) fs.mkdirSync(target, { recursive: true });
+    for (const o of r.files) {
+      const dest = path.resolve(several ? path.join(target, o.name) : target);
+      if (ins.some((p) => path.resolve(p) === dest) && !f['--overwrite']) throw new Error(dest + ' is a source file: give another name (or --overwrite).');
+      if (fs.existsSync(dest) && !f['--overwrite']) throw new Error(dest + ' exists: --overwrite replaces it.');
+      writeFileAtomic(dest, o.bytes); written.push(dest);
+    }
+    out.json = { ok: true, written, report: r.report.lines };
+    out.text.push(...written.map((w) => 'wrote ' + w), ...lines);
+    return 0;
+  },
   async merge([base, ours, theirs], f, out) {   // 0.8 DC.27: tools/cli/merge.mjs is the same code with git's argument order
     if (!base || !ours || !theirs) throw new Usage('cadcraft merge <base> <ours> <theirs> [-o <out>]');
     const { spawnSync } = await import('node:child_process');
-    const r = spawnSync(process.execPath, [new URL('./merge.mjs', import.meta.url).pathname, base, ours, theirs, ...(f['-o'] || f['--out'] ? ['--out', f['-o'] || f['--out']] : [])], { encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [new URL('./merge.mjs', import.meta.url).pathname, base, ours, theirs, ...(f['-o'] || f['--out'] ? ['--out', f['-o'] || f['--out']] : [])], { encoding: 'utf8', windowsHide: true });
     if (r.stdout) out.text.push(r.stdout.trimEnd());
     if (r.status === 2) throw new Problem((r.stderr || 'The files could not be merged.').trim());
     out.json = { ok: r.status === 0, conflicts: r.status === 1 };
@@ -131,7 +175,7 @@ const commands = {
       for (const f of d.failing) out.text.push('  failing: ' + f.name + (f.message ? ': ' + f.message : ''));
       return d.failing.length ? 1 : 0;
     }
-    if (/\.civilcraft\.json$/.test(lower)) {   // 0.7 AS.3: a CivilCraft project
+    if (/\.civilcraft(\.json)?$/.test(lower)) {   // 0.7 AS.3: a CivilCraft project   // DC.130: .civilcraft is the app's file name now; the older .civilcraft.json still reads
       const C = await import('./headless/civil.mjs');
       let s;
       try { s = await C.CivilSession.open(readIn(file), file); } catch (e) { throw new Problem(e.message); }
@@ -156,7 +200,7 @@ const commands = {
       out.text.push('Classes: ' + Object.entries(d.classes).map(([k, v]) => k + ' ' + v).join(', '));
       return 0;
     }
-    if (lower.endsWith('.takeoff.json')) {
+    if (lower.endsWith('.takeoff.json') || lower.endsWith('.takeoffcraft')) {   // DC.130: the app's new file name or the older one
       const { TakeoffSession } = await import('./headless/takeoff.mjs');
       let s;
       try { s = await TakeoffSession.open(readIn(file), file); } catch (e) { throw new Problem(e.message); }
@@ -180,9 +224,9 @@ const commands = {
     throw new Usage('cadcraft info reads .dwg, .dxf, .ifc, .takeoff.json, .civilcraft.json, .partcraft.json and .pdf files.');
   },
 
-  async run([script, file], f, out) {
+  async run([script, file, batchOut], f, out) {   // batchOut: set by batchJobs when several drawings run in one call
     if (!script || !file) throw new Usage('cadcraft run <script.scr|.lsp> <drawing> (-o <out> | --in-place)');
-    const target = f['-o'] || (f['--in-place'] ? file : null);
+    const target = batchOut || f['-o'] || (f['--in-place'] ? file : null);
     if (!target) throw new Usage('Say where to write the result: -o <out.dwg|.dxf>, or --in-place.');
     const tf = targetFormat(target, f);
     const text = new TextDecoder().decode(readIn(script));
@@ -190,7 +234,8 @@ const commands = {
     const lisp = /\.(lsp|lisp)$/i.test(script);
     const r = lisp ? await s.runLisp(text, { name: path.basename(script) }) : await s.run(text, { label: 'SCRIPT' });   // a .scr reads as typed: a space is Enter
     const saved = s.save(tf.format, { version: tf.version });
-    const failed = !!r.error;
+    const failed = !!r.error || (!!batchOut && !!r.waiting);   // in a batch, a script that stops for input fails that drawing
+    if (!r.error && failed) r.error = 'the script stopped while ' + r.waiting.command + ' was waiting: ' + r.waiting.prompt;
     if (!failed) writeFileAtomic(path.resolve(target), saved.bytes);
     out.json = { ok: !failed, script, drawing: file, out: failed ? null : path.resolve(target), printed: r.printed, added: r.added.length, changed: r.changed.length, removed: r.removed.length, waiting: r.waiting, error: r.error, notes: saved.notes };
     out.text.push(...r.printed);
@@ -237,7 +282,7 @@ const commands = {
     }
     if (extOf(target) === 'xml') {   // 0.7 AS.3: a CivilCraft project or points file → LandXML
       const C = await import('./headless/civil.mjs');
-      if (!/\.civilcraft\.json$/i.test(file) && !C.POINT_EXTS.includes(extOf(file))) throw new Usage('LandXML is written from a CivilCraft project (.civilcraft.json) or a points file.');
+      if (!/\.civilcraft(\.json)?$/i.test(file) && !C.POINT_EXTS.includes(extOf(file))) throw new Usage('LandXML is written from a CivilCraft project (.civilcraft, or an older .civilcraft.json) or a points file.');   // DC.130
       let s;
       try { s = await C.CivilSession.open(readIn(file), file); } catch (e) { throw new Problem(e.message); }
       const xml = new TextEncoder().encode((await C.civilModules()).landXmlOf(s.project));
@@ -256,9 +301,79 @@ const commands = {
     return 0;
   },
 
+  /** GH.6: build or change an IFC model with no window: a script of BimCraft's edit tools (one call, one undo step), saved, and optionally a plan, a picture and OpenUSD of it. */
+  async bim([script], f, out) {
+    if (!script) throw new Usage('cadcraft bim <script.json> [--from model.ifc] -o <out.ifc> [--usd out.usda|.usdc|.usdz] [--png out.png [--view iso|top|front|back|left|right]] [--plan out.pdf|.svg|.png [--level <name>]] [--overwrite]');
+    let j;
+    try { j = JSON.parse(Buffer.from(readIn(script)).toString('utf8')); } catch (e) { throw new Problem(script + ' is not a JSON script: ' + e.message); }
+    const steps = Array.isArray(j) ? j : j.steps;
+    if (!Array.isArray(steps) || !steps.every((s) => s && typeof s.tool === 'string')) throw new Usage('The script is a list of steps [{ "tool": "walls_add", "args": {...} }, ...] or { "new": { "name", "levels", "height" }, "steps": [...] }.');
+    const outs = ['-o', '--usd', '--png', '--plan'].filter((k) => typeof f[k] === 'string');
+    if (!outs.length) throw new Usage('Say what to write: -o <out.ifc>, --usd, --png or --plan.');
+    const { headlessTools, createEnv } = await import('./headless/tools.mjs');
+    const roots = [...new Set([process.cwd(), ...outs.map((k) => path.dirname(path.resolve(f[k]))), ...(f['--from'] ? [path.dirname(path.resolve(f['--from']))] : [])])];
+    const T = Object.fromEntries(headlessTools(createEnv({ roots, undoPrefix: 'Assistant: ' })).map((x) => [x.name, x]));
+    if (!T.ifc_batch) throw new Problem('This copy of the tools has no BimCraft modules (an older package).');
+    const abs = (p) => path.resolve(p), ow = !!f['--overwrite'];
+    try {
+      const m = f['--from'] ? await T.ifc_open.run({ path: abs(f['--from']) }) : await T.ifc_new.run({ name: (j.new && j.new.name) || 'Building', levels: (j.new && j.new.levels) || 2, height: (j.new && j.new.height) || 3000 });
+      const r = steps.length ? await T.ifc_batch.run({ doc: m.doc, steps, label: j.label }) : { steps: [], undoSteps: 0 };
+      const res = { ok: true, steps: r.steps.length, undoSteps: r.undoSteps, wrote: [] };
+      if (typeof f['-o'] === 'string') res.wrote.push((await T.ifc_save.run({ doc: m.doc, path: abs(f['-o']), overwrite: ow })).path);
+      if (typeof f['--usd'] === 'string') res.wrote.push((await T.usd_export.run({ doc: m.doc, path: abs(f['--usd']), overwrite: ow })).path);
+      if (typeof f['--png'] === 'string') res.wrote.push((await T.ifc_render_png.run({ doc: m.doc, out: abs(f['--png']), view: f['--view'] || 'iso', overwrite: ow })).out);
+      if (typeof f['--plan'] === 'string') res.wrote.push((await T.ifc_plan_plot.run({ doc: m.doc, out: abs(f['--plan']), level: f['--level'], ...(f['--all-levels'] || f['--levels'] ? { levels: typeof f['--levels'] === 'string' ? f['--levels'].split(',').map((x) => x.trim()).filter(Boolean) : 'all', skipEmpty: !!f['--skip-empty'], prefix: typeof f['--prefix'] === 'string' ? f['--prefix'] : undefined, start: f['--start'] != null ? Number(f['--start']) : undefined } : {}), overwrite: ow })).out);
+      out.json = res;
+      out.text.push(res.steps + ' step' + (res.steps === 1 ? '' : 's') + ' applied (' + res.undoSteps + ' undo step' + (res.undoSteps === 1 ? '' : 's') + ').', ...res.wrote.map((w) => 'Wrote ' + w));
+      return 0;
+    } catch (e) {
+      const els = e.elements ? ' Elements: ' + e.elements.map((x) => x.guid).join(', ') + '.' : '';
+      throw new Problem(e.message + els);
+    }
+  },
+
   async plot([file, target], f, out) {
-    if (!file || !target) throw new Usage('cadcraft plot <drawing> <out.pdf|.svg>');
+    if (!file || !target) throw new Usage('cadcraft plot <drawing> <out.pdf|.svg> (a model: also .png, .dwg, .dxf)');
     const svg = extOf(target) === 'svg';
+    if (extOf(file) === 'ifc') {   // FIX-0101-PLAN-HEADLESS (bimcraft#21): one level of an IFC model, BimCraft's own plan drawing
+      const png = extOf(target) === 'png';   // FX.377: a PNG is the SVG drawn by headless/ifc-raster.mjs (no lettering)
+      const cad = ['dwg', 'dxf'].includes(extOf(target)) ? extOf(target) : null;   // SU.1994: the plan at true size as DWG (AutoCAD 2018) or DXF (2000)
+      if (extOf(target) !== 'pdf' && !svg && !png && !cad) throw new Usage('The plan is written to a .pdf, .svg, .png, .dwg or .dxf file.');
+      const { IfcSession } = await import('./headless/ifc.mjs');
+      const { load } = await import('./headless/apps.mjs');
+      const ratio = f['--scale'] ? Number(String(f['--scale']).replace(/^1:/, '')) : null;
+      if (f['--scale'] && !(ratio >= 1)) throw new Usage('--scale is a ratio such as 1:50 (or 50).');
+      const paper = String(f['--paper'] || 'a3').replace(/^iso-/, '');
+      if (!['a3', 'a4', 'letter', 'tabloid'].includes(paper)) throw new Usage('--paper for a model plan is a3, a4, letter or tabloid.');
+      const several = !!(f['--all-levels'] || f['--levels']);
+      if (several && extOf(target) !== 'pdf') throw new Usage('Plan sheets for several levels go in one .pdf file; for ' + extOf(target) + ' plot one level with --level.');
+      if (several && f['--level']) throw new Usage('Use --level (one level) or --all-levels / --levels (several), not both.');
+      if (several) {   // MW.600: one numbered page per level
+        let r;
+        try {
+          const sess = await IfcSession.open(readIn(file), file);
+          const { planSheets } = await load('bimcraft', 'plan-export.js');
+          const lv = typeof f['--levels'] === 'string' ? f['--levels'].split(',').map((x) => x.trim()).filter(Boolean) : 'all';
+          r = planSheets(await sess.editor(), { levels: lv, skipEmpty: !!f['--skip-empty'], prefix: typeof f['--prefix'] === 'string' ? f['--prefix'] : 'A-', start: f['--start'] != null ? Number(f['--start']) : 101, paper, scale: ratio, name: path.basename(file).replace(/\.[^.]+$/, '') });
+        } catch (e) { if (e instanceof Problem || e instanceof Usage) throw e; throw new Problem('Could not plot ' + file + ': ' + e.message); }
+        writeFileAtomic(path.resolve(target), r.bytes);
+        out.json = { ok: true, out: path.resolve(target), bytes: r.bytes.length, pages: r.pages, levels: r.sheets.map((x) => x.level), sheets: r.sheets, skippedEmpty: r.skipped };
+        out.text.push('Wrote ' + target + ' (' + kb(r.bytes.length) + '): ' + r.pages + ' sheets: ' + r.sheets.map((x) => x.number + ' ' + x.level).join(', ') + '.' + (r.skipped.length ? ' Left out (empty): ' + r.skipped.join(', ') + '.' : ''));
+        return 0;
+      }
+      let r;
+      try {
+        const sess = await IfcSession.open(readIn(file), file);
+        const { planFile } = await load('bimcraft', 'plan-export.js');
+        r = planFile(await sess.editor(), { level: f['--level'] || null, format: cad || (svg || png ? 'svg' : 'pdf'), paper, scale: ratio, name: path.basename(file).replace(/\.[^.]+$/, '') });
+        if (png) { const { svgToPng } = await import('./headless/ifc-raster.mjs'); r.bytes = svgToPng(new TextDecoder().decode(r.bytes)).bytes; }
+      } catch (e) { if (e instanceof Problem || e instanceof Usage) throw e; throw new Problem('Could not plot ' + file + ': ' + e.message); }
+      writeFileAtomic(path.resolve(target), r.bytes);
+      out.json = { ok: true, out: path.resolve(target), bytes: r.bytes.length, level: r.level, walls: r.walls, openings: r.openings, sheets: [{ sheet: r.level, w: r.sheet.w, h: r.sheet.h, scale: r.scale }] };
+      out.text.push('Wrote ' + target + ' (' + kb(r.bytes.length) + '): ' + r.level + ' ' + r.sheet.w + ' × ' + r.sheet.h + ' mm at ' + r.scale + '; ' + r.walls + ' walls, ' + r.openings + ' doors and windows.');
+      if (!r.walls) out.err.push('note: this level has no walls drawn with BimCraft\'s tools, so the plan is empty.');
+      return 0;
+    }
     if (extOf(target) !== 'pdf' && !svg) throw new Usage('The plot is written to a .pdf or .svg file' + (extOf(target) === 'png' ? ' (PNG is not made: convert the SVG or PDF).' : '.'));
     if (svg && f['--all']) throw new Usage('--all writes one PDF with every sheet; for SVG plot one sheet at a time with --layout.');
     const s = await openDrawing(file);
@@ -339,6 +454,29 @@ const commands = {
  */
 function batchJobs(cmd, pos, f) {
   if (cmd === 'info' || cmd === 'check') return pos.length > 1 ? pos.map((p) => [p]) : null;
+  if (cmd === 'run') {   // run <script> <drawing…> (<folder> [--to dwg|dxf] | --in-place): one script, each drawing on its own
+    const [script, ...rest] = pos;
+    if (rest.length < 2) return null;
+    if (f['-o']) throw new Usage('With several drawings, -o does not apply: give a folder for the results, or --in-place.');
+    readIn(script);   // a missing script stops the whole call before anything runs
+    let jobs;
+    if (f['--in-place']) {
+      if (f['--to']) throw new Usage('--in-place keeps each drawing\'s own format; leave out --to.');
+      jobs = rest.map((p) => [script, p, p]);
+    } else {
+      const dir = rest[rest.length - 1], ins = rest.slice(0, -1);
+      const isDir = /[\\/]$/.test(dir) || (fs.existsSync(dir) && fs.statSync(dir).isDirectory());
+      if (!isDir && /\.(dwg|dxf)$/i.test(dir)) throw new Usage('With several drawings, the last argument is the folder for the results, not ' + dir + '.');
+      const exts = [...new Set(ins.map(extOf))];
+      const to = String(f['--to'] || (exts.length === 1 ? exts[0] : '')).replace(/^\./, '').toLowerCase();
+      if (!['dwg', 'dxf'].includes(to)) throw new Usage(exts.length > 1 || !exts[0] ? 'The drawings are not all the same kind: say --to dwg or --to dxf.' : 'cadcraft run <script> <drawing…> <folder> --to dwg|dxf');
+      fs.mkdirSync(dir, { recursive: true });
+      jobs = ins.map((p) => [script, p, path.join(dir, path.basename(p).replace(/\.[^.]+$/, '') + '.' + to)]);
+    }
+    const seen = new Map();
+    for (const [, p, o] of jobs) { const k = path.resolve(o); if (seen.has(k)) throw new Usage(p + ' and ' + seen.get(k) + ' would both write ' + o + '.'); seen.set(k, p); }
+    return jobs;
+  }
   if (cmd !== 'convert' && cmd !== 'plot') return null;
   const last = pos[pos.length - 1];
   const isDir = !!last && (/[\\/]$/.test(last) || (fs.existsSync(last) && fs.statSync(last).isDirectory()));
@@ -377,10 +515,11 @@ async function main() {
         for (const job of jobs) {
           const one = { text: [], err: [], json: null };
           let c;
-          try { c = await commands[cmd](job, f, one); } catch (e) { if (e instanceof Usage) throw e; c = 1; one.json = { ok: false, error: e.message }; one.err.push(job[0] + ': ' + e.message); }
+          try { c = await commands[cmd](job, f, one); } catch (e) { if (e instanceof Usage) throw e; c = 1; one.json = { ok: false, error: e.message }; one.err.push(job[cmd === 'run' ? 1 : 0] + ': ' + e.message); }
           code = Math.max(code, c);
-          files.push({ file: job[0], ...(job[1] ? { out: path.resolve(job[1]) } : {}), ...(one.json && typeof one.json === 'object' ? ('ok' in one.json ? one.json : { ok: c === 0, ...one.json }) : { ok: c === 0 }) });
-          if (one.text.length) out.text.push('== ' + job[0], ...one.text);
+          const lead = cmd === 'run' ? 1 : 0;   // run's first argument is the script
+          files.push({ file: job[lead], ...(job[lead + 1] ? { out: path.resolve(job[lead + 1]) } : {}), ...(one.json && typeof one.json === 'object' ? ('ok' in one.json ? one.json : { ok: c === 0, ...one.json }) : { ok: c === 0 }) });
+          if (one.text.length) out.text.push('== ' + job[lead], ...one.text);
           out.err.push(...one.err);
         }
         out.json = { ok: code === 0, files, failed: files.filter((x) => !x.ok).length };

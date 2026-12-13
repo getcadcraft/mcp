@@ -28,7 +28,7 @@ import { readRuns, planLayout, sectionOf, runVertices } from '../mep-model.js';
 export const SPOOL_PSET = 'CadCraft_Spool';
 export const SPOOL_DEFAULT_MAX = 6000;
 export const DUCT_PIECE_DEFAULT = 1500;
-export const SYS_CODE = { cw: 'CW', hw: 'HW', hwr: 'HWR', san: 'SAN', vent: 'V', storm: 'ST', chw: 'CHW', hhw: 'HHW', gas: 'G', fire: 'FP' };
+export const SYS_CODE = { cw: 'CW', hw: 'HW', hwr: 'HWR', san: 'SAN', vent: 'V', storm: 'ST', chw: 'CHW', hhw: 'HHW', cdw: 'CDW', gas: 'G', fire: 'FP' };
 export const spooled = (r) => r.kind === 'pipe' && r.mat === 'steel' && Number(r.spoolMax) > 0;
 export const spoolPrefix = (r) => (SYS_CODE[r.system] || 'P') + '-' + (String(r.line || '').trim() || '0');
 
@@ -178,7 +178,7 @@ export function spoolSheet(r, sec, parts, spools, id) {
   return { id, run: r.guid, system: r.system, size: r.size, sizeLabel: sec.label, sch: r.cls, od: sec.od, wall: sec.wall, index: sp.index, length: sp.length, s0: sp.s0, s1: sp.s1, cuts, fittings: [...fittings.values()], welds, bom, lines };
 }
 
-const csvCell = (v) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+const csvCell = (v) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\r\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
 export const csvOf = (rows) => rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
 
 /** Straight duct pieces by length only: each straight duct length cut into stock pieces of pieceMm and what is left. */
@@ -188,10 +188,11 @@ export function ductCutList(runs, layouts, pieceMm = DUCT_PIECE_DEFAULT) {
     if (r.kind !== 'duct') continue;
     const parts = layouts.get(r.guid) || [];
     for (const p of parts) {
-      if (p.kind !== 'segment') continue;
-      const L = dist(p.a, p.b);
-      const full = Math.floor((L + 0.5) / pieceMm), rest = L - full * pieceMm;
-      const add = (length, qty) => { const key = [r.system, r.shape, Math.round(r.w), Math.round(r.h), Math.round(length)].join('|'); const x = rows.get(key) || { system: r.system, shape: r.shape, w: r.w, h: r.h, length: Math.round(length), qty: 0 }; x.qty += qty; rows.set(key, x); };
+      if (p.kind !== 'segment' && !(r.flex && p.kind === 'bend')) continue;
+      const L = p.kind === 'bend' ? p.th * p.R : dist(p.a, p.b);
+      // sg-2460: a flexible duct is not cut into rigid pieces: each run of it is one length (its curved pieces by their arc)
+      const full = r.flex ? 0 : Math.floor((L + 0.5) / pieceMm), rest = L - full * pieceMm;
+      const add = (length, qty) => { const key = [r.system, r.shape, r.flex ? 'flex' : '', Math.round(r.w), Math.round(r.h), Math.round(length)].join('|'); const x = rows.get(key) || { system: r.system, shape: r.shape, flex: !!r.flex, w: r.w, h: r.h, length: Math.round(length), qty: 0 }; x.qty += qty; rows.set(key, x); };
       if (full) add(pieceMm, full);
       if (rest > 0.5) add(rest, 1);
     }

@@ -31,6 +31,8 @@
 import { pointInPoly } from './tin.js';
 import { grouped, unitOf, fixed } from './units.js';
 import { t } from './i18n.js';
+import { signedArea } from './geom2d.js';   // shared helpers (0.11 PERF.74; tools/perf/util-copies.mjs)
+export { signedArea };
 
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
 export const BASES = ['stepped', 'podium', 'cut'];
@@ -47,13 +49,12 @@ export function cleanMass(o, units = 'ft') {
   const fh = fin(o.floorHeight) && o.floorHeight > 0 && o.floorHeight < 1000 ? o.floorHeight : FLOOR_HEIGHT[units] || 12;
   const floors = fin(o.floors) ? Math.max(1, Math.min(MAX_FLOORS, Math.round(o.floors))) : 3;
   return {
-    id: /^m\d{1,9}$/.test(String(o.id)) ? String(o.id) : null, name: clean(o.name, 120) || 'Mass', pts, floors, floorHeight: fh,
+    id: /^m\d{1,16}$/.test(String(o.id)) ? String(o.id) : null, name: clean(o.name, 120) || 'Mass', pts, floors, floorHeight: fh,
     base: BASES.includes(o.base) ? o.base : 'stepped', ground: GROUNDS.includes(o.ground) ? o.ground : 'eg',
-    use: clean(o.use, 60), parcel: /^r\d{1,9}$/.test(String(o.parcel)) ? String(o.parcel) : null,
+    use: clean(o.use, 60), parcel: /^r\d{1,16}$/.test(String(o.parcel)) ? String(o.parcel) : null,
   };
 }
 
-export function signedArea(pts) { let a = 0; for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; a += p.x * q.y - q.x * p.y; } return a / 2; }
 export const massArea = (m) => Math.abs(signedArea(m.pts));
 export const massGfa = (m) => massArea(m) * m.floors;
 export const massHeight = (m) => m.floors * m.floorHeight;
@@ -165,6 +166,39 @@ export function massMesh(m, z0, zBottom = z0) {
   for (const p of P) { pos.push(p.x, p.y, top); nor.push(0, 0, 1); }
   for (const i of triangulate(P)) ind.push(k0 + i);
   return { positions: new Float32Array(pos), normals: new Float32Array(nor), indices: new Uint32Array(ind) };
+}
+
+/**
+ * A mass drawn as a SHAPE given for it instead of its plain volume (a host that has the building's real model sets one: SuperCad Studio puts the 3D model's
+ * own faces here, so the Site view shows the roof). shape = { ref: [{x, y}] (the mass's corners when the shape was made), positions: [x, y, z…] (project
+ * coordinates as placed at `ref`; z above the ground floor), indices }. The shape moves and turns with the mass: the move of its middle, and the turn of its
+ * first edge when it still has the same number of corners. Untrusted: sizes and numbers are checked; a shape that fails is ignored (null: draw the volume).
+ * → { positions, normals, indices } (flat faces: three corners of their own per triangle), like massMesh.
+ */
+export const SHAPE_MAX_TRIANGLES = 200000;
+export function shapedMesh(shape, m, z0) {
+  if (!shape || !Array.isArray(shape.ref) || shape.ref.length < 3 || !shape.positions || !shape.indices) return null;
+  const P = shape.positions, I = shape.indices, nt = Math.floor(I.length / 3), nv = Math.floor(P.length / 3);
+  if (!nt || nt > SHAPE_MAX_TRIANGLES || !nv) return null;
+  const mid = (l) => { let x = 0, y = 0; for (const p of l) { x += p.x; y += p.y; } return [x / l.length, y / l.length]; };
+  if (!shape.ref.every((p) => p && fin(p.x) && fin(p.y))) return null;
+  const a = mid(shape.ref), b = mid(m.pts);
+  let rot = 0;
+  if (shape.ref.length === m.pts.length) { const ang = (l) => Math.atan2(l[1].y - l[0].y, l[1].x - l[0].x); rot = ang(m.pts) - ang(shape.ref); }
+  const c = Math.cos(rot), s = Math.sin(rot);
+  const at = (i) => { const x = P[i * 3] - a[0], y = P[i * 3 + 1] - a[1]; return [b[0] + c * x - s * y, b[1] + s * x + c * y, z0 + P[i * 3 + 2]]; };
+  const pos = new Float32Array(nt * 9), nor = new Float32Array(nt * 9), ind = new Uint32Array(nt * 3);
+  for (let t = 0; t < nt; t++) {
+    const ia = I[t * 3], ib = I[t * 3 + 1], ic = I[t * 3 + 2];
+    if (!(ia >= 0 && ia < nv && ib >= 0 && ib < nv && ic >= 0 && ic < nv)) return null;
+    const p = at(ia), q = at(ib), r = at(ic);
+    if (![...p, ...q, ...r].every(fin)) return null;
+    const ux = q[0] - p[0], uy = q[1] - p[1], uz = q[2] - p[2], vx = r[0] - p[0], vy = r[1] - p[1], vz = r[2] - p[2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+    pos.set(p, t * 9); pos.set(q, t * 9 + 3); pos.set(r, t * 9 + 6);
+    for (let k = 0; k < 3; k++) { nor[t * 9 + k * 3] = nx; nor[t * 9 + k * 3 + 1] = ny; nor[t * 9 + k * 3 + 2] = nz; ind[t * 3 + k] = t * 3 + k; }
+  }
+  return { positions: pos, normals: nor, indices: ind };
 }
 
 // ------------------------------------------------------------------ the plan

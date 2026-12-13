@@ -12,7 +12,11 @@
  *   pl.placeLike(srcId, { storey, x, y, rot, itemNumber, quantity, notes })   another placement of an existing one
  *        → { id, typeId, journal }   same type, class and library data; no item JSON needed (copy / paste / duplicate)
  *   pl.swap(id, item, opts)         keeps placement, ItemNumber, Quantity, Notes; new/shared type; the occurrence takes the
- *                                   new item's IFC class (0.4 B11; opts.keepClass keeps it) → { classChanged, journal }
+ *                                   new item's IFC class (0.4 B11; opts.keepClass keeps it) → { classChanged, purchase, journal }
+ *                                   0.12 SU.1813: CadCraft_Purchase (purchase.js) comes from the new item's own data; a newer version of
+ *                                   the same item (or opts.keepPurchase) keeps what was typed; purchase = 'new' | 'kept' | 'dropped' | 'none'.
+ *                                   place() writes it too when the item carries purchase data (source attrs) or opts.purchase is given;
+ *                                   placements() rows carry `purchase` (null when none)
  *   pl.placements()                 [{ id, name, storey, x, y, rot, itemNumber, quantity, notes, library, uuid, version, sha256,
  *                                      license, attribution, sourceFile, typeId }]
  *   pl.schedule()                   the Equipment tab's list, same shape as dwg-equipment.js equipmentList()
@@ -36,6 +40,9 @@
 import { ids, val, lengthUnitMm, productTriangles, inv4, apply4, mul4, deleteLine, restored, retypeLine, replaceLine } from './ifc-util.js';
 import { decodeElec, elecText, planBounds, boxFromPlan, variantOf, itemAsVariant } from './libitem.js';
 import { t } from "./i18n.js";
+import { cleanConnectors } from './connectors.js';   // 0.14 MW.447
+import { dist2 as dist } from './geom-vec.js';   // shared helpers (0.11 PERF.74; tools/perf/util-copies.mjs)
+import { PURCHASE_PSET, readPurchase, purchaseRows, fromSourceAttrs } from './purchase.js';   // 0.12 SU.1813: purchase data on a placed product
 
 const D2R = Math.PI / 180;
 
@@ -51,6 +58,9 @@ const CLASSES = {
   IfcDoor: ['IFCDOOR', 'IFCDOORTYPE', 'IFCDOOR', 'IFCDOORSTYLE'],
   IfcWindow: ['IFCWINDOW', 'IFCWINDOWTYPE', 'IFCWINDOW', 'IFCWINDOWSTYLE'],
 };
+/** BK.96: type classes written this session that the file did not have when it opened (libraryTypes looks at them too). api → Map(mid → Set). */
+const LIB_TYPE_NAMES = new WeakMap();
+function noteTypeName(api, mid, name) { let m = LIB_TYPE_NAMES.get(api); if (!m) LIB_TYPE_NAMES.set(api, (m = new Map())); if (!m.has(mid)) m.set(mid, new Set()); m.get(mid).add(name); }
 export const PSETS = { placement: 'CadCraft_Placement', library: 'CadCraft_LibraryItem', equipment: 'CadCraft_Equipment', source: 'CadCraft_SourceAttributes' };
 
 /**
@@ -89,10 +99,27 @@ export function typeFrame(placer, typeId) {
   return ['dx', 'dy', 'dz', 'width', 'height'].every((k) => Number.isFinite(f[k])) && f.width > 0 && f.height > 0 ? f : null;
 }
 
+const KNOWN_OCC = new Set(Object.values(CLASSES).flatMap((r) => [r[0], r[2]]));
+/**
+ * 0.10 BK.96: any other element class the file's own schema has, with its own type class, is written as ITSELF (an IfcBoiler from the
+ * Library is an IfcBoiler in the file, not a proxy). `sch` = the file's schema (cc-ifc: api.file(mid).schema); without it, or for a class
+ * the schema lacks (an IFC4 class in an IFC2X3 file), an abstract class, a class with no type class (IfcAnnotation) or one that needs
+ * values this tool cannot give, the element is an IfcBuildingElementProxy as before: still an element with a class, never without one.
+ */
+function schemaClasses(c, sch) {
+  if (!sch || typeof sch.entity !== 'function' || !/^Ifc[A-Za-z]{2,60}$/.test(c)) return null;
+  const up = c.toUpperCase(), ty = up + 'TYPE';
+  const e = sch.entity(up), t = sch.entity(ty);
+  if (!e || e.abstract || !t || t.abstract || !sch.isA(up, 'IFCELEMENT') || !sch.isA(ty, 'IFCELEMENTTYPE')) return null;
+  const fine = (a) => a.t.opt || (a.t.base === 'e' && /PredefinedType$/.test(a.name));
+  if (!e.attrs.slice(8).every(fine) || !t.attrs.slice(9).every(fine)) return null;
+  return { occ: up, type: ty, used: e.name };
+}
 /** The pair of classes an item becomes in this schema. */
-export function classesFor(item, schema) {
+export function classesFor(item, schema, sch = null) {
   let c = item?.ifc?.class || 'IfcBuildingElementProxy';
   if (c === 'IfcFlowTerminal') c = /^electrical\//.test(item.category || '') ? 'IfcLightFixture' : 'IfcSanitaryTerminal';
+  if (!CLASSES[c]) { const g = schemaClasses(c, sch); if (g) return { requested: item?.ifc?.class || null, used: g.used, occ: g.occ, type: g.type, generic: true }; }
   const row = CLASSES[c] || CLASSES.IfcBuildingElementProxy;
   const v4 = !/^IFC2X3/i.test(schema);
   return { requested: item?.ifc?.class || null, used: CLASSES[c] ? c : 'IfcBuildingElementProxy', occ: v4 ? row[0] : row[2], type: v4 ? row[1] : row[3] };
@@ -209,6 +236,7 @@ export class IfcPlacer {
       const n = String(t.typeName || '').toUpperCase();
       if (/TYPE$/.test(n) && !/^IFCREL/.test(n)) names.add(n);
     }
+    for (const n of LIB_TYPE_NAMES.get(this.api)?.get(this.mid) || []) names.add(n);   // BK.96: type classes this session wrote for the first time
     for (const n of names) {
       let list = [];
       try { list = ids(this.api, this.mid, n); } catch (e) { continue; }
@@ -244,6 +272,7 @@ export class IfcPlacer {
         variant: lib.Variant?.value || '', variantName: lib.VariantName?.value || '',   // 0.7 W3.19: the library item's variant this placement is
         license: lib.License?.value || '', attribution: lib.Attribution?.value || '', sourceFile: lib.SourceFile?.value || '',
         equipment: Object.fromEntries(Object.entries(eq).map(([k, v]) => [k, v.value])),
+        purchase: readPurchase(ps[PURCHASE_PSET] ? Object.fromEntries(Object.entries(ps[PURCHASE_PSET].props).map(([k, v]) => [k, v.value])) : null),   // 0.12 SU.1813
       });
     }
     return out.sort((a, b) => String(a.itemNumber).localeCompare(String(b.itemNumber), undefined, { numeric: true }));
@@ -398,7 +427,7 @@ export class IfcPlacer {
       maps.push(this.make('IFCREPRESENTATIONMAP', this.H(this.origin()), this.H(rep)));
     }
     const libPset = this.pset(PSETS.library, this.libraryProps(item, opts));
-    const cls = classesFor(item, this.schema);
+    const cls = classesFor(item, this.schema, this.fileSchema());
     // 2026-11-02: a Library door or window's type says how its mesh sits, so any placement of it can be set into a wall opening
     const fr = (item.kind === 'door' || item.kind === 'window') && body ? libraryFrame(body) : null;
     const framePset = fr ? this.pset(FRAME_PSET, frameRows(fr, opts.stretch)) : null;
@@ -407,6 +436,7 @@ export class IfcPlacer {
     let extra = [];
     if (cls.type === 'IFCDOORTYPE' || cls.type === 'IFCWINDOWTYPE') extra = [cls.type === 'IFCDOORTYPE' ? 'DOOR' : 'WINDOW', 'NOTDEFINED', false, null];   // as family-model.js makeType
     else if (cls.type === 'IFCDOORSTYLE' || cls.type === 'IFCWINDOWSTYLE') { head.pop(); extra = ['NOTDEFINED', 'NOTDEFINED', false, false]; }   // IFC2X3 styles have no ElementType
+    else if (cls.generic) { extra = this.schemaExtra(cls.type, 9, item.ifc?.predefined === 'USERDEFINED' && !head[8] ? 'NOTDEFINED' : item.ifc?.predefined); noteTypeName(this.api, this.mid, cls.type); }   // BK.96 (USERDEFINED on a type needs an ElementType)
     else if (cls.type === 'IFCFURNITURETYPE') extra = this.v4 ? [this.E('NOTDEFINED'), this.E('NOTDEFINED')] : [this.E('NOTDEFINED')];
     else if (cls.type !== 'IFCFURNISHINGELEMENTTYPE') extra = [this.E('NOTDEFINED')];
     const id = this.make(cls.type, ...head, ...extra);
@@ -426,6 +456,8 @@ export class IfcPlacer {
       // 2026-11-02: the axes the Library lets it be stretched along ('none' unless its maker allows some; nothing stretches it otherwise)
       ['Stretch', 'IFCLABEL', ['x', 'y', 'z'].filter((a) => Array.isArray(opts.stretch) && opts.stretch.includes(a)).join(',') || 'none'],
     ];
+    // 0.14 MW.447: the item's connectors (where a neighbour joins it), in its own coordinates; a file without this row has none
+    { const cs = cleanConnectors(item.connectors); if (cs.length) rows.push(['Connectors', 'IFCTEXT', JSON.stringify(cs)]); }
     // 0.7 W3.19: the chosen variant of an item with variants (its id, its name, and its option values as text)
     if (opts.variant?.id) {
       rows.push(['Variant', 'IFCIDENTIFIER', String(opts.variant.id)], ['VariantName', 'IFCLABEL', String(opts.variant.name || opts.variant.id)],
@@ -449,6 +481,50 @@ export class IfcPlacer {
   pset(name, rows) { return this.make('IFCPROPERTYSET', this.guid(), this.ownerHistory(), this.L(name), null, this.propLines(rows)); }
   relate(objId, psetId) { return this.make('IFCRELDEFINESBYPROPERTIES', this.guid(), this.ownerHistory(), null, null, [this.H(objId)], this.H(psetId)); }
 
+  /**
+   * Owner 2026-12-04: the plan drawing of the library items placed on `storey`: their type's FootPrint (the item's own plan symbol: a sink's
+   * bowl and taps), placed as each occurrence is. → Map(expressID → Float64Array segs [x1, y1, z1, x2, y2, z2, …], model mm, Z up, file axes).
+   * Items with no FootPrint (a plain box, a mesh from a file) are left out: the plan draws their mesh as before.
+   */
+  footprints(storey) {
+    const out = new Map(), so = this.storeyOf(), rt = this.relTypeOf(), byType = new Map(), u = this.unitMm;
+    const local = (typeId) => {
+      if (byType.has(typeId)) return byType.get(typeId);
+      const lines = [];
+      try {
+        const ty = this.api.GetLine(this.mid, typeId, false);
+        for (const h of ty?.RepresentationMaps || []) {
+          const map = this.api.GetLine(this.mid, h.value, false), rep = map && this.api.GetLine(this.mid, map.MappedRepresentation.value, false);
+          if (!rep || String(val(rep.RepresentationIdentifier) || '') !== 'FootPrint') continue;
+          for (const ih of rep.Items || []) {
+            const set = this.api.GetLine(this.mid, ih.value, false);
+            for (const eh of set?.Elements || []) {
+              const pl = this.api.GetLine(this.mid, eh.value, false);
+              const pts = (pl?.Points || []).map((ph) => (this.api.GetLine(this.mid, ph.value, false)?.Coordinates || []).map((c) => Number(val(c)) || 0));
+              if (pts.length > 1) lines.push(pts);
+            }
+          }
+        }
+      } catch (e) { /* no drawing: the mesh is drawn */ }
+      byType.set(typeId, lines);
+      return lines;
+    };
+    for (const [id] of [...(this._psetIndexAll() || [])]) {
+      if (so.get(id) !== storey || !this.psetsOf(id)[PSETS.placement]) continue;
+      const typeId = rt.get(id)?.type; if (!typeId) continue;
+      const lines = local(typeId); if (!lines.length) continue;
+      const line = this.api.GetLine(this.mid, id, false);
+      const W = line?.ObjectPlacement ? this.api.GetWorldTransformMatrix(this.mid, line.ObjectPlacement.value) : [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+      const segs = [];
+      for (const pts of lines) {
+        const wp = pts.map(([x, y, z = 0]) => apply4(W, x, y, z).map((v) => v * u));
+        for (let i = 1; i < wp.length; i++) segs.push(...wp[i - 1], ...wp[i]);
+      }
+      if (segs.length) out.set(id, new Float64Array(segs));
+    }
+    return out;
+  }
+
   /** Shape of an occurrence: mapped items of each of the type's maps. */
   shapeFor(typeId) {
     const t = this.api.GetLine(this.mid, typeId, false);
@@ -470,7 +546,7 @@ export class IfcPlacer {
     const type = this.typeFor(item, opts);
     const lp = this.localPlacement(st, opts);
     const shape = this.shapeFor(type.id);
-    const cls = classesFor(item, this.schema);
+    const cls = classesFor(item, this.schema, this.fileSchema());
     const head = [this.guid(), this.ownerHistory(), this.L(item.name), this.X(item.description || null), this.L(item.name), this.H(lp), shape ? this.H(shape) : null, null];
     const id = this.make(cls.occ, ...head, ...this.occExtra(cls.occ, item));
     this.relateType(id, type.id);
@@ -545,9 +621,23 @@ export class IfcPlacer {
     const ax = this.make('IFCAXIS2PLACEMENT3D', this.H(loc), this.H(this.dir(0, 0, 1)), this.H(this.dir(round(dl[0], 9), round(dl[1], 9), 0)));
     return this.make('IFCLOCALPLACEMENT', st.ObjectPlacement, this.H(ax));
   }
+  /** The file's schema (cc-ifc), or null with an engine that does not hand it out. */
+  fileSchema() { try { return this.api.file?.(this.mid)?.schema || null; } catch (e) { return null; } }
+  /** BK.96: the attributes of entity `up` after its first `skip`, for a class written from the schema: PredefinedType = the item's when the
+   *  schema's enumeration has it, else NOTDEFINED; every other one empty (classesFor let only optional ones through). null with no schema. */
+  schemaExtra(up, skip, predefined = '') {
+    const sch = this.fileSchema(), e = sch?.entity(up);
+    if (!e) return null;
+    return e.attrs.slice(skip).map((a) => {
+      if (a.t.base !== 'e' || !/PredefinedType$/.test(a.name)) return null;
+      const values = String(sch.table?.typ?.[a.t.tname]?.[2] || '').split(';');
+      return values.includes(predefined) ? this.E(predefined) : values.includes('NOTDEFINED') ? this.E('NOTDEFINED') : null;
+    });
+  }
   /** Attributes after Tag: IFC4 PredefinedType (not on furnishing elements / flow terminals), IFC2X3 proxy CompositionType; a door or
    *  window: OverallHeight, OverallWidth (the item's height / width) and, in IFC4, PredefinedType, OperationType / PartitioningType. */
   occExtra(occ, item = null) {
+    if (!KNOWN_OCC.has(occ)) { const g = this.schemaExtra(occ, 8, item?.ifc?.predefined); if (g) return g; }   // BK.96: a class written as itself
     if (occ === 'IFCDOOR' || occ === 'IFCWINDOW') {
       const p = item?.params || {};
       const len = (v) => (Number(v) > 0 ? Math.round(this.u(Number(v)) * 1e6) / 1e6 : null);
@@ -565,6 +655,9 @@ export class IfcPlacer {
     this.relate(id, this.pset(PSETS.equipment, this.equipmentProps(item)));
     const src = Object.entries(item.source_attrs || {});
     if (src.length) this.relate(id, this.pset(PSETS.source, src.map(([k, v]) => [k, 'IFCTEXT', v])));
+    // 0.12 SU.1813: the object's own purchase data (kept with it in My objects, or what a maker's file says), else what the caller keeps
+    const buy = fromSourceAttrs(item.source_attrs) || opts.purchase || null;
+    if (buy) this.relate(id, this.pset(PURCHASE_PSET, purchaseRows(buy)));
   }
   relateType(id, typeId) {
     for (const rid of ids(this.api, this.mid, 'IFCRELDEFINESBYTYPE')) {
@@ -607,7 +700,7 @@ export class IfcPlacer {
     const shape = this.shapeFor(type.id);
     occ.Representation = shape ? this.H(shape) : null;
     occ.Name = this.L(item.name); occ.ObjectType = this.L(item.name); occ.Description = this.X(item.description || null);
-    const cls = classesFor(item, this.schema);
+    const cls = classesFor(item, this.schema, this.fileSchema());
     const was = (occ.constructor?.name || '').toUpperCase();
     let classChanged = null;
     if (was && was !== cls.occ && !opts.keepClass) {
@@ -623,7 +716,12 @@ export class IfcPlacer {
     // Item psets: the relations now point at fresh sets; the placement set is left alone.
     this._psetIndex = null;
     const ps = this.psetsOf(id);
-    for (const name of [PSETS.library, PSETS.equipment, PSETS.source]) {
+    // 0.12 SU.1813: purchase data belongs to the product. A newer version of the same object keeps what was typed (unless it brings its
+    // own); another product brings its own or none, so a generic's price never sticks to the real product.
+    const oldUuid = ps[PSETS.library]?.props?.ItemUuid?.value || '';
+    const oldBuy = ps[PURCHASE_PSET] ? readPurchase(Object.fromEntries(Object.entries(ps[PURCHASE_PSET].props).map(([k, v]) => [k, v.value]))) : null;
+    const keepBuy = !!oldBuy && ((!!item.uuid && oldUuid === item.uuid) || !!opts.keepPurchase);
+    for (const name of [PSETS.library, PSETS.equipment, PSETS.source, PURCHASE_PSET]) {
       const cur = ps[name];
       if (!cur) continue;
       const rel = this.touch(cur.rel);
@@ -631,9 +729,11 @@ export class IfcPlacer {
       if (rest.length) { rel.RelatedObjects = rest; this.write(rel); }
       else { this.journal.deleted = this.journal.deleted || []; this.journal.deleted.push(cur.rel); deleteLine(this.api, this.mid, cur.rel); }
     }
-    this.addItemPsets(id, item, opts);
+    this.addItemPsets(id, item, keepBuy ? { ...opts, purchase: oldBuy } : opts);
+    const newBuy = fromSourceAttrs(item.source_attrs);
+    const purchase = newBuy ? 'new' : keepBuy ? 'kept' : oldBuy ? 'dropped' : 'none';   // 0.12 SU.1813: said in the status line
     const journal = this.journal; this.journal = null;
-    return { id, typeId: type.id, typeCreated: type.created, classChanged, classDiffers: !classChanged && was !== cls.occ, journal };
+    return { id, typeId: type.id, typeCreated: type.created, classChanged, classDiffers: !classChanged && was !== cls.occ, purchase, journal };
   }
 
   // ---- schedule (same row shape as dwg-equipment.js) ----
@@ -830,7 +930,6 @@ export function pruneRefs(api, mid, gone) {
 
 // ---- helpers ----
 const round = (v, d = 6) => Math.round(v * 10 ** d) / 10 ** d;
-const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const norm = (a) => { let x = a % 360; if (x < 0) x += 360; return x; };
 

@@ -2,8 +2,10 @@
 /**
  * solver.js — numerical solver and constraint analysis for sketch.js sketches (DOM-free).
  *
- * Variables: every point's x, y, every circle's radius and a fit spline's end angles a0 / a1 where it has
- * them (a tangent relation at that end sets one; the origin is a constant).
+ * Variables: every point's x, y, every circle's radius and every ellipse's minor radius, a fit spline's end angles a0 / a1
+ * where it has them (a tangent relation at that end sets one; the origin is a constant) and, for a point on a spline or conic,
+ * where along the curve it is (the relation's `u`; ORS4.20). A linked pattern's copies have none: they follow the originals
+ * (sketch-link.js), so a drag or a relation on a copy moves the original. Reference dimensions take their values after.
  * Solve: damped Newton with the least-norm step  dx = Jᵀ (J Jᵀ + μI)⁻¹ (−r)  plus a halving line
  * search and Levenberg–Marquardt style growth of μ when a step does not help. The least-norm
  * step moves the sketch as little as possible, so it stays near where it was.
@@ -19,17 +21,44 @@
  *     → { ok, status: 'empty'|'under'|'full'|'over', dof, conflicts: [cid], redundant: [cid],
  *         determined: Set(entityId), iterations }
  */
-import { equations, pointsOf, extent, ORIGIN } from './sketch.js';
+import { equations, pointsOf, extent, ORIGIN, byId, curveBS, refreshDriven, matchSig, measure } from './sketch.js';
+import * as SP from './sketch-spline.js';
+import * as LK from './sketch-link.js';
+import { rebuildBlends, dependentPoints } from './sketch-blend.js';   // 0.14 MW.421
+
+/** The point-on-curve relations, each with the curve it runs along. */
+const onCurves = (sk) => sk.constraints.filter((c) => c.type === 'coincident' && matchSig(sk, c.type, c.refs)?.sig === 'PS');
+const onCurve = (sk, c) => byId(sk, matchSig(sk, c.type, c.refs).refs[1]);
 
 function buildVars(sk, pinned = new Set()) {
   const vars = new Map();
   const x = [];
+  const linked = LK.copies(sk);
+  const blendOwn = dependentPoints(sk);   // 0.14 MW.421: a blend's own control points are rebuilt from its two curves: never unknowns
   for (const e of sk.entities) {
-    if (e.type === 'point' && !pinned.has(e.id)) { vars.set(e.id, [x.length, x.length + 1]); x.push(e.x, e.y); }
+    if (e.type === 'point' && !pinned.has(e.id) && !linked.has(e.id) && !blendOwn.has(e.id)) { vars.set(e.id, [x.length, x.length + 1]); x.push(e.x, e.y); }
   }
   for (const e of sk.entities) {
-    if (e.type === 'circle' && !pinned.has(e.id)) { vars.set(e.id, x.length); x.push(e.r); }
+    if (linked.has(e.id)) continue;
+    if ((e.type === 'circle' || e.type === 'ellipse') && !pinned.has(e.id)) { vars.set(e.id, x.length); x.push(e.r); }
     if (e.type === 'spline') for (const k of ['a0', 'a1']) if (Number.isFinite(e[k])) { vars.set(e.id + ':' + k, x.length); x.push(e[k]); }
+  }
+  for (const c of onCurves(sk)) {
+    // where along the curve: the stored place, or the nearest one when it no longer fits the curve (its points were edited)
+    let u = c.u;
+    try {
+      const bs = curveBS(sk, onCurve(sk, c)), [lo, hi] = SP.domain(bs);
+      if (!(u >= lo && u <= hi)) u = SP.closestParam(bs, [byId(sk, c.refs[0]).x ?? 0, byId(sk, c.refs[0]).y ?? 0]);
+    } catch { u = Number.isFinite(u) ? u : 0; }
+    vars.set(c.id + ':u', x.length); x.push(u);
+  }
+  // MW.233: a driven Offset: the pieces' common distance is a variable (starting where the geometry is)
+  for (const c of sk.constraints) {
+    if (c.type !== 'offset' || !c.driven) continue;
+    const m = matchSig(sk, c.type, c.refs);
+    if (!m) continue;
+    const now = measure(sk, c.type, m.refs, m.sig);
+    vars.set(c.id + ':d', x.length); x.push((c.sign || 1) * (now.sign || 1) * now.value);
   }
   return { vars, x };
 }
@@ -39,11 +68,14 @@ function writeBack(sk, vars, x) {
     const v = vars.get(e.id);
     if (v === undefined) continue;
     if (e.type === 'point') { e.x = x[v[0]]; e.y = x[v[1]]; } else if (e.type === 'circle') e.r = x[v];
+    else if (e.type === 'ellipse') e.r = Math.abs(x[v]);
   }
   for (const e of sk.entities) {
     if (e.type !== 'spline') continue;
     for (const k of ['a0', 'a1']) { const v = vars.get(e.id + ':' + k); if (v !== undefined) e[k] = Math.atan2(Math.sin(x[v]), Math.cos(x[v])); }
   }
+  for (const c of sk.constraints) { const v = vars.get(c.id + ':u'); if (v !== undefined) c.u = x[v]; }
+  LK.applyPatterns(sk);
 }
 
 function residuals(eqs) { return eqs.map((q) => q.f()); }
@@ -135,6 +167,32 @@ function newton(eqs, x, tol, maxIter = 100) {
   return { ok: r.every((v) => Math.abs(v) <= tol), it };
 }
 
+/** MW.233: the equations of some relations as Jacobian rows keyed by variable name (not by position), with their residuals:
+ *  sketch-define.js keeps its own running rank with them. → { vars: count, rows: [{ cid, r, d: Map(name → ∂f) }] } */
+export function rowsOf(sk, only = () => true) {
+  const { vars, x } = buildVars(sk);
+  const names = new Array(x.length);
+  for (const [k, v] of vars) if (Array.isArray(v)) { names[v[0]] = k + '.x'; names[v[1]] = k + '.y'; } else names[v] = k;
+  const eqs = equations(sk, x, vars).filter((q) => only(q.cid));
+  const J = jacobian(eqs, x);
+  return { vars: x.length, rows: eqs.map((q, i) => ({ cid: q.cid, r: q.f(), d: new Map([...J[i]].map(([k, v]) => [names[k], v])) })) };
+}
+
+/** MW.233: the points and radii a driven Offset's source pieces are made of: they stay put when the copy alone can move. */
+function offsetSources(sk) {
+  const driven = new Set(sk.constraints.filter((c) => c.type === 'offset' && c.driven).map((c) => c.id));
+  const out = new Set();
+  if (!driven.size) return out;
+  for (const c of sk.constraints) {
+    if (!((c.type === 'offset' && driven.has(c.id)) || (c.type === 'offsetlink' && driven.has(c.of)))) continue;
+    const e = byId(sk, c.refs[0]);
+    if (!e) continue;
+    for (const p of pointsOf(e)) if (p !== ORIGIN) out.add(p);
+    if (e.type === 'circle') out.add(e.id);
+  }
+  return out;
+}
+
 /** Rank / redundancy / determined variables at the current geometry. */
 export function analyze(sk, tolScale) {
   const { vars, x } = buildVars(sk);
@@ -145,6 +203,7 @@ export function analyze(sk, tolScale) {
   const Q = [];
   const redundant = new Set();
   const conflicts = new Set();
+  const gave = new Set();   // relations with at least one equation of their own
   eqs.forEach((q, i) => {
     const r = q.f();
     if (Math.abs(r) > tol * 100) conflicts.add(q.cid);
@@ -167,20 +226,63 @@ export function analyze(sk, tolScale) {
     if (wn < 1e-7) { redundant.add(q.cid); return; }
     for (let k = 0; k < n; k++) v[k] /= wn;
     Q.push(v);
+    gave.add(q.cid);
   });
+  // ORS4.20: a Fix on an arc repeats what the arc itself says (its two radii are equal): that one equation is not "too many"
+  for (const c of sk.constraints) if (c.type === 'fix' && gave.has(c.id) && ['arc', 'ellipse'].includes(byId(sk, c.refs[0])?.type)) redundant.delete(c.id);
   const fixedVar = new Array(n).fill(0);
   for (const b of Q) for (let k = 0; k < n; k++) fixedVar[k] += b[k] * b[k];
   const det = (k) => fixedVar[k] > 1 - 1e-6;
   const determined = new Set([ORIGIN]);
-  const ptDet = (id) => id === ORIGIN || (vars.has(id) && vars.get(id).every(det));
-  for (const e of sk.entities) {
+  const linked = LK.copies(sk);
+  const blendOwn = dependentPoints(sk);
+  const ptDet = (id) => id === ORIGIN || blendOwn.has(id) || (vars.has(id) && vars.get(id).every(det));
+  const own = (e) => {
     let ok = pointsOf(e).every(ptDet);
-    if (e.type === 'circle') ok = ok && det(vars.get(e.id));
+    if (e.type === 'circle' || e.type === 'ellipse') ok = ok && det(vars.get(e.id));
     if (e.type === 'spline') for (const k of [':a0', ':a1']) if (vars.has(e.id + k)) ok = ok && det(vars.get(e.id + k));
-    if (ok) determined.add(e.id);
+    return ok;
+  };
+  for (const e of sk.entities) if (!linked.has(e.id) && own(e)) determined.add(e.id);
+  // a copy is fully defined when its originals are, and so is what places it (the pattern's centre or path)
+  for (const [id, l] of linked) {
+    const need = [l.src];
+    if (l.pat.kind === 'circular' && typeof l.pat.center === 'string') need.push(l.pat.center);
+    if (l.pat.kind === 'curve') need.push(l.pat.path, ...l.pat.items);
+    if (need.every((q) => determined.has(q))) determined.add(id);
   }
+  // a point "on" a curve that only fits past the curve's end is not met
+  for (const c of onCurves(sk)) {
+    try {
+      const bs = curveBS(sk, onCurve(sk, c)), [lo, hi] = SP.domain(bs), u = x[vars.get(c.id + ':u')], eps = 1e-6 * (hi - lo);
+      if (!bs.periodic && !bs.closed && (u < lo - eps || u > hi + eps)) conflicts.add(c.id);
+    } catch { conflicts.add(c.id); }
+  }
+  // 0.14 MW.539: the points that can still move (same factorization; the origin, a projected curve's points and a copy's points never)
+  const held = new Set([ORIGIN]);
+  for (const e of sk.entities) if (e.proj) for (const q of pointsOf(e)) held.add(q);
+  const freePts = sk.entities.filter((e) => e.type === 'point' && !held.has(e.id) && !linked.has(e.id) && vars.has(e.id) && !ptDet(e.id)).map((e) => e.id);
   const strip = (s) => [...s].filter((c) => !c.startsWith('arc:'));
-  return { dof: n - Q.length, rank: Q.length, vars: n, redundant: strip(redundant), conflicts: strip(conflicts), determined };
+  return { dof: n - Q.length, rank: Q.length, vars: n, redundant: strip(redundant), conflicts: strip(conflicts), determined, freePts };
+}
+
+/** A drag on a linked copy is a drag on its original: the same move, turned back by the copy's turn. */
+function toOriginals(sk, pin, pinRadius) {
+  const linked = LK.copies(sk);
+  if (!linked.size) return { pin, pinRadius };
+  let p = pin, pr = pinRadius;
+  if (pin && [...pin.keys()].some((k) => linked.has(k))) {
+    p = new Map();
+    for (const [id, to] of pin) {
+      const l = linked.get(id);
+      if (!l) { p.set(id, to); continue; }
+      const T = LK.transformOf(sk, l.pat, l.i), cur = byId(sk, id), src = byId(sk, l.src);
+      const d = [to[0] - cur.x, to[1] - cur.y], co = Math.cos(-T.rot), si = Math.sin(-T.rot);
+      p.set(l.src, [src.x + co * d[0] - si * d[1], src.y + si * d[0] + co * d[1]]);
+    }
+  }
+  if (pinRadius && [...pinRadius.keys()].some((k) => linked.has(k))) pr = new Map([...pinRadius].map(([id, v]) => [linked.get(id)?.src || id, v]));
+  return { pin: p, pinRadius: pr };
 }
 
 /**
@@ -189,11 +291,18 @@ export function analyze(sk, tolScale) {
  * relations cannot all be met the geometry is left exactly as it was and the conflicts named.
  */
 export function solveSketch(sk, { pin = null, pinRadius = null } = {}) {
-  const snap = sk.entities.map((e) => (e.type === 'point' ? [e.x, e.y] : e.type === 'circle' ? e.r : e.type === 'spline' ? [e.a0, e.a1] : null));
-  const restore = () => sk.entities.forEach((e, i) => {
-    if (e.type === 'point') { e.x = snap[i][0]; e.y = snap[i][1]; } else if (e.type === 'circle') e.r = snap[i];
-    else if (e.type === 'spline') for (const [j, k] of [[0, 'a0'], [1, 'a1']]) if (snap[i][j] !== undefined) e[k] = snap[i][j];
-  });
+  LK.applyPatterns(sk);   // ORS4.20: copies start where their originals put them
+  ({ pin, pinRadius } = toOriginals(sk, pin, pinRadius));
+  const snapU = sk.constraints.map((c) => c.u);
+  const snap = sk.entities.map((e) => (e.type === 'point' ? [e.x, e.y] : e.type === 'circle' || e.type === 'ellipse' ? e.r : e.type === 'spline' ? [e.a0, e.a1] : null));
+  const restore = () => {
+    sk.entities.forEach((e, i) => {
+      if (e.type === 'point') { e.x = snap[i][0]; e.y = snap[i][1]; } else if (e.type === 'circle' || e.type === 'ellipse') e.r = snap[i];
+      else if (e.type === 'spline') for (const [j, k] of [[0, 'a0'], [1, 'a1']]) if (snap[i][j] !== undefined) e[k] = snap[i][j];
+    });
+    sk.constraints.forEach((c, i) => { if (snapU[i] !== undefined) c.u = snapU[i]; });
+    LK.applyPatterns(sk);
+  };
   const tolScale = Math.max(1, extent(sk));
   const tol = 1e-9 * tolScale;
   let res = { ok: false, it: 0 };
@@ -209,10 +318,22 @@ export function solveSketch(sk, { pin = null, pinRadius = null } = {}) {
     if (res.ok) { writeBack(sk, vars, x); pinnedOk = true; } else restore();
   }
   if (!pinnedOk) {
-    const { vars, x } = buildVars(sk);
-    res = newton(equations(sk, x, vars), x, tol, 100);
-    if (res.ok) writeBack(sk, vars, x); else restore();
+    // MW.233: with a driven Offset, a size set between the source and its copy moves the copy; only if that cannot work, both
+    const held = offsetSources(sk);
+    res = { ok: false, it: 0 };
+    if (held.size) {
+      const { vars, x } = buildVars(sk, held);
+      res = newton(equations(sk, x, vars), x, tol, 60);
+      if (res.ok) writeBack(sk, vars, x); else restore();
+    }
+    if (!res.ok) {
+      const { vars, x } = buildVars(sk);
+      res = newton(equations(sk, x, vars), x, tol, 100);
+      if (res.ok) writeBack(sk, vars, x); else restore();
+    }
   }
+  rebuildBlends(sk);   // 0.14 MW.421: the blends follow their curves, held to the ends again
+  refreshDriven(sk);
   const a = analyze(sk, tolScale);
   const geometry = sk.entities.some((e) => e.type !== 'point') || sk.entities.length > 0;
   let status = !geometry ? 'empty' : a.conflicts.length || a.redundant.length ? 'over' : a.dof === 0 ? 'full' : 'under';

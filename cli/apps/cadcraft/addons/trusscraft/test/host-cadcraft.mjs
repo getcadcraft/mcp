@@ -3,7 +3,7 @@
 // TrussCraft in CadCraft through CadCraft's own loader and command engine (cadcraft-api.js, a real Doc): bundled and off, switched on, its commands on the command
 // line, the layout plan / elevation / force diagram / schedule drawn as real entities on TRUSS-* layers (lines, closed polylines, text, solid hatches, dimensions),
 // one undo step each, the outline taken from a selected closed polyline in a metre drawing, Remove, DXF out, switched off.
-//   node public_html/assets/apps/cadcraft/dev/addons/trusscraft/test/host-cadcraft.mjs
+//   node public_html/assets/apps/cadcraft/0.14.2/addons/trusscraft/test/host-cadcraft.mjs
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -83,7 +83,7 @@ ok(/TRUSS-LAYOUT/.test(dxf) && /TRUSS-TENSION/.test(dxf) && /TRUSS-PLATES/.test(
 ok(await H.clear() === true && mineEnts().length === 0, 'Remove takes every TRUSS-* object away');
 ok(await H.clear() === false, 'Remove with nothing to remove says so');
 
-section('Outline from a selected closed polyline in a metre drawing');
+section('Outline from a selected closed polyline in a meter drawing');
 const M = await session('meters');
 const poly = M.doc.change('rect', () => M.doc.add({ type: 'poly', layer: '0', pts: [{ x: 0, y: 0 }, { x: 9, y: 0 }, { x: 9, y: 5 }, { x: 0, y: 5 }], closed: true }));
 const Hm = (await mine('host.js')).makeHost(M.api(), { t: (k) => k });
@@ -98,7 +98,7 @@ const ds = new Map();
 for (const g of lay.groups) ds.set(g.key, DS.designTruss({ ...lay.designs.get(g.key).spec }, { loads: { ...TB.DEFAULT_LOADS }, combos: TB.DEFAULT_COMBOS, species: TB.DEFAULT_SPECIES[0], spacing: 600 }));
 const n = await Hm.place({ layout: lay, designs: ds, outline: o });
 const lines = M.doc.all().filter((e) => e.layer === 'TRUSS-LAYOUT' && e.type === 'line');
-ok(n > 10 && lines.length === lay.count && Math.max(...lines.map((e) => Math.max(e.x1, e.x2))) < 10 && Math.max(...lines.map((e) => Math.max(e.x1, e.x2))) > 8.5, 'drawn in the drawing\'s own units (metres)', String(Math.max(...lines.map((e) => e.x2))));
+ok(n > 10 && lines.length === lay.count && Math.max(...lines.map((e) => Math.max(e.x1, e.x2))) < 10 && Math.max(...lines.map((e) => Math.max(e.x1, e.x2))) > 8.5, 'drawn in the drawing\'s own units (meters)', String(Math.max(...lines.map((e) => e.x2))));
 await S.started.loader.setEnabled('trusscraft', false);
 ok(S.started.exporters().length === 0, 'switched off: the exports are gone');
 console.log(`\nhost-cadcraft: ${pass} passed, ${fail} failed`);

@@ -26,15 +26,14 @@
  * edges are arcs (IfcArcIndex: start, a point on the arc, end).
  */
 import { round } from './model-write.js';
+import { taperOf, facesAt } from './wall-taper.js';   // FX.1069
+import { dist2 as dist, dot2 as dot, sub2 as sub } from './geom-vec.js';   // shared helpers (0.11 PERF.74; tools/perf/util-copies.mjs)
 
 const TAU = 2 * Math.PI;
 /** Chords on a flattened arc span at most this angle (4°: under 3 mm off a 5 m radius). */
 export const ARC_STEP = 4 * Math.PI / 180;
 /** The most a wall may turn: three quarters of a circle (bulge tan(67.5°)). */
 export const BULGE_MAX = Math.tan(270 / 4 * Math.PI / 180);
-const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
-const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const wrap = (x) => { let y = (x + Math.PI) % TAU; if (y <= 0) y += TAU; return y - Math.PI; };   // into (−π, π]
 
 /** The circle of the arc from a to b with this bulge (null when it is straight or a and b are one point). */
@@ -142,7 +141,11 @@ function wallAxes(wall) {
  * Straight: (off, 0, 0). Curved: square to the wall at the opening's middle, its X along the tangent there.
  */
 export function hostFrame(wall, off, width) {
-  if (!arcOf(wall.a, wall.b, wall.bulge)) return { x: off, y: 0, ang: 0 };
+  if (!arcOf(wall.a, wall.b, wall.bulge)) {   // FX.1069: a tapered wall: the opening sits on the middle between the faces where it stands
+    if (!taperOf(wall)) return { x: off, y: 0, ang: 0 };
+    const f = facesAt(wall, off + width / 2);
+    return { x: off, y: (f.yl + f.yr) / 2, ang: 0 };
+  }
   const g = wallGeom(wall), sc = off + width / 2, M = g.at(sc, 0), T = g.tan(sc);
   const O = [M[0] - T[0] * width / 2, M[1] - T[1] * width / 2];
   const ax = wallAxes(wall), o = ax.toLocal(O);

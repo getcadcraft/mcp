@@ -44,13 +44,18 @@
 import { withReportedClasses, restoreDrawnClasses } from './report-as-core.js';   // 0.9 D8.12-C
 import { IfcPlacer, undoJournal } from './ifc-place.js';
 import { IfcElements } from './ifc-elements.js';
+import { ModelWriter, atomic } from './model-write.js';
+import { pinGuard } from './pin-core.js';
 import { ids } from './ifc-util.js';
+import { numberAfter } from './element-numbers.js';   // MW.492
 import { t } from "./i18n.js";
 
 export const EDITABLE_ATTRS = ['Name', 'Description', 'ObjectType', 'Tag'];
 const ATTR_TYPE = { Name: 'IFCLABEL', Description: 'IFCTEXT', ObjectType: 'IFCLABEL', Tag: 'IFCIDENTIFIER' };
 const NUMERIC = /REAL|INTEGER|MEASURE|NUMERIC|COUNT|RATIO|TIMESTAMP/;
 
+/** MW.531: two steps merge only when the same maker made both. */
+const sameBy = (a, b) => (a ? (a.kind + ':' + (a.id || a.name)) : '') === (b ? (b.kind + ':' + (b.id || b.name)) : '');
 export class IfcEditor {
   constructor(WebIFC, model) {
     this.W = WebIFC;
@@ -71,6 +76,15 @@ export class IfcEditor {
 
   /** A new change: recorded, and what could be redone is gone. */
   record(c) { this.changes.push(c); this.undone = []; return c; }
+
+  /** PY.1: fold every change recorded since `mark` (the length of `changes` then) into ONE undo step, so a script's edits undo and redo together. → the step. */
+  group(mark, label) {
+    const kids = this.changes.splice(mark);
+    if (kids.length < 2) { this.changes.push(...kids); return kids[0] || null; }
+    const g = { kind: 'group', label, verb: '', id: null, journal: [], children: kids };   // journal: [] = "rebuild the view" for the app's undo
+    this.changes.push(g);
+    return g;
+  }
 
   setAttribute(id, attr, value, { record = true } = {}) {
     if (!EDITABLE_ATTRS.includes(attr)) throw new Error(attr + ' cannot be edited.');   // i18n-ignore: developer error (the UI offers only editable attributes)
@@ -123,8 +137,13 @@ export class IfcEditor {
 
   placer() { return new IfcPlacer(this.W, this.api, this.mid); }
 
+  /** 0.14 MW.346: while the 3D view is exploded (`this.lock` = the words to show) nothing is placed, moved or deleted: what is on screen is not where it is. */
+  assertOpen() { if (this.lock) throw Object.assign(new Error(this.lock), { userFacing: true }); }
+
   placeItem(item, opts, { record = true } = {}) {
+    this.assertOpen();
     const r = this.placer().place(item, opts);
+    numberAfter(this.W, this.api, this.mid, r.journal);   // MW.492
     this.reindex();
     if (record) this.record({ kind: 'place', id: r.id, label: opts.itemNumber ? t('ifcedit.change.item', { label: item.name, item: opts.itemNumber }) : item.name, journal: r.journal, old: null, value: item.name, again: { item, opts } });
     return r;
@@ -132,7 +151,9 @@ export class IfcEditor {
 
   /** Another placement of placement `srcId` (same type and library data) — one change, undone like a placement. */
   placeLike(srcId, opts, { record = true, label = '' } = {}) {
+    this.assertOpen();
     const r = this.placer().placeLike(srcId, opts);
+    numberAfter(this.W, this.api, this.mid, r.journal);   // MW.492
     this.reindex();
     const name = label || t('ifcedit.copy.label', { id: srcId });
     if (record) this.record({ kind: 'place', id: r.id, label: opts.itemNumber ? t('ifcedit.change.item', { label: name, item: opts.itemNumber }) : name, journal: r.journal, old: null, value: name, again: { srcId, opts } });
@@ -140,6 +161,7 @@ export class IfcEditor {
   }
 
   swapItem(id, item, opts = {}, { record = true, what = 'swap' } = {}) {
+    this.assertOpen();
     const r = this.placer().swap(id, item, opts);
     this.reindex();
     if (record) this.record({ kind: what, id, label: item.name, journal: r.journal, old: opts.oldName || null, value: item.name + (item.version ? ' v' + item.version : ''), again: { item, opts, what } });
@@ -150,6 +172,9 @@ export class IfcEditor {
 
   /** Delete elements (with their parts and openings): one change. Refused ones (spatial structure) are listed. */
   removeElements(list, { record = true, label = '' } = {}) {
+    this.assertOpen();
+    // 0.12.2 FX.716: a pinned element is not deleted, whatever program drew it (pin.js)
+    { const w = new ModelWriter(this.W, this.api, this.mid); for (const id of list) pinGuard(w, this.now(id)); }
     const r = this.elements().remove(list.map((id) => this.now(id)));
     if (!r.removed.length) return r;
     this.reindex();
@@ -167,7 +192,9 @@ export class IfcEditor {
     return snap;
   }
   pasteElements(snap, opts, { record = true, label = '' } = {}) {
+    this.assertOpen();
     const r = this.elements().paste(snap, opts);
+    numberAfter(this.W, this.api, this.mid, r.journal);   // MW.492: a copy gets its own number
     this.reindex();
     if (record) this.record({ kind: 'paste', id: r.ids[0], ids: r.ids, label: label || 'Pasted', journal: r.journal, old: null, value: null, again: { snap, opts } });
     return r;
@@ -178,20 +205,21 @@ export class IfcEditor {
    * id?, ids?, made? (Map GlobalId → id of what it created) }. One undo step; redo runs it again (it names elements by
    * GlobalId, so it finds them under their new ids). `verb` is the change list's word for it ("Drew", "Changed" …).
    */
-  modelChange(run, { label = '', verb = '', coalesce = null } = {}) {
-    const r = run(this);
-    this.reindex();
+  modelChange(run, { label = '', verb = '', coalesce = null, by = null, keepLock = false } = {}) {   // MW.531: `by` = { kind: 'addon' | 'assistant', id?, name } set by the host; none = the person. keepLock (MW.346): saving a 3D view is allowed while the view is exploded
+    if (!keepLock) this.assertOpen();
+    let r;
+    try { r = atomic(this.api, () => run(this)); } finally { this.reindex(); }
     // GH.3-D: a rapid series of edits of one field is ONE undo step. `coalesce` = { key, merge (journals), ms }: when the
     // newest change is a model change with the same key, made less than `ms` ago, the new journal is folded into it and
     // redo runs the newest `run` alone (each such change sets absolute values of the same field, so the last one wins).
     const last = this.changes[this.changes.length - 1], now = Date.now();
-    if (coalesce?.key && last && last.kind === 'model' && last.coalesce === coalesce.key && now - last.coalesceT < (coalesce.ms ?? 2500) && !this.undone.length) {
+    if (coalesce?.key && last && last.kind === 'model' && last.coalesce === coalesce.key && sameBy(last.by, by) && now - last.coalesceT < (coalesce.ms ?? 2500) && !this.undone.length) {
       last.journal = coalesce.merge(last.journal, r.journal);
       last.again = { run }; last.result = r; last.coalesceT = now; last.label = label || last.label;
       last.id = r.id ?? last.id; last.ids = r.ids ?? last.ids; last.made = r.made ?? last.made;
       return r;
     }
-    this.record({ kind: 'model', id: r.id ?? null, ids: r.ids, made: r.made, label, verb, journal: r.journal, old: null, value: null, again: { run }, result: r, ...(coalesce?.key ? { coalesce: coalesce.key, coalesceT: now } : {}) });
+    this.record({ kind: 'model', id: r.id ?? null, ids: r.ids, made: r.made, label, verb, ...(by ? { by } : {}), journal: r.journal, old: null, value: null, again: { run }, result: r, ...(coalesce?.key ? { coalesce: coalesce.key, coalesceT: now } : {}) });
     return r;
   }
 
@@ -202,6 +230,13 @@ export class IfcEditor {
   undo() {
     const c = this.changes.pop();
     if (!c) return null;
+    if (c.kind === 'group') {   // PY.1: a script's changes undo together, newest first
+      const n = c.children.length;
+      this.changes.push(...c.children);
+      for (let i = 0; i < n; i++) this.undo();
+      this.undone.push({ ...c, children: this.undone.splice(this.undone.length - n).reverse() });
+      return c;
+    }
     this.undone.push(c);
     if (c.journal) { undoJournal(this.api, this.mid, c.journal); this.reindex(); return c; }
     if (c.kind === 'attr') this.setAttribute(c.id, c.attr, c.old, { record: false });
@@ -214,6 +249,15 @@ export class IfcEditor {
     const c = this.undone.pop();
     if (!c) return null;
     const keep = this.undone;   // record() would clear the rest of the redo list
+    if (c.kind === 'group') {   // PY.1: the script's changes come back together, oldest first (each as redo() does for one)
+      const n = c.children.length;
+      this.undone.push(...c.children.slice().reverse());
+      for (let i = 0; i < n; i++) this.redo();
+      const n2 = { ...c, children: this.changes.splice(this.changes.length - n) };
+      this.changes.push(n2);
+      this.undone = keep;
+      return n2;
+    }
     const id = this.now(c.id);
     let n;
     try {
@@ -221,6 +265,7 @@ export class IfcEditor {
       else if (c.kind === 'prop') { this.setPropertyRaw({ ...c, id }, c.value); n = { ...c, id }; }
       else if (c.kind === 'place') {
         const r = c.again?.srcId !== undefined ? this.placer().placeLike(this.now(c.again.srcId), c.again.opts) : this.placer().place(c.again.item, c.again.opts);
+        numberAfter(this.W, this.api, this.mid, r.journal);   // MW.492
         this.moved.set(c.id, r.id);
         n = { ...c, id: r.id, journal: r.journal };
       } else if (c.kind === 'remove') {
@@ -228,10 +273,11 @@ export class IfcEditor {
         n = { ...c, journal: r.journal };
       } else if (c.kind === 'paste') {
         const r = this.elements().paste(c.again.snap, c.again.opts);
+        numberAfter(this.W, this.api, this.mid, r.journal);   // MW.492
         c.ids.forEach((old, i) => { if (r.ids[i]) this.moved.set(old, r.ids[i]); });
         n = { ...c, id: r.ids[0], ids: r.ids, journal: r.journal };
       } else if (c.kind === 'model') {
-        const r = c.again.run(this);
+        const r = atomic(this.api, () => c.again.run(this));
         // the change makes its elements with the same GlobalIds again: later changes that named the old ids find the new ones
         for (const [g, oldId] of c.made || []) { const nid = r.made?.get(g); if (nid && nid !== oldId) this.moved.set(oldId, nid); }
         n = { ...c, id: r.id ?? c.id, ids: r.ids ?? c.ids, made: r.made, journal: r.journal, result: r };

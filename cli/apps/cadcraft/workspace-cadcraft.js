@@ -7,6 +7,8 @@
  *   ribbon      the Drafting classic menu style's tabs (fromInput takes the first ribbon style); the 3D tab's tools count as built
  *               (they open the 3D tab first), "Open in 3D" only where that app takes a hand-off
  *   toolbox     the toolbar's groups, the buttons on the toolbar itself (a group's More menu stays in the ribbon and the toolbar)
+ *               In a layout that has the toolbox column the app's toolbar is not shown as well, and each group's More menu is the group's More
+ *               button in the column (0.10)
  *   slots       level (the current layer), document (the drafting aids), layout (split the view), units (the coordinates), and for the
  *               view bar scale (zoom window / previous), detail (line weights), fit (zoom extents)
  *   palettes    properties (the right panel's Properties and Parameters), browser (the project browser: sheets, blocks, linked
@@ -21,6 +23,7 @@ import { fromInput } from '/assets/js/app-workspace-input.js';
 import { namedBlocks } from './commands.js';
 import { xrefs, isXrefRoot } from './xref.js';
 import { el } from './ui-util.js';
+import { boundsOf } from './arrays.js';   // 0.11 UI.25: ccState.reveal fits the view to what it selected
 
 /** The well-known actions a layout names (title bar, File menu, options bar) → CadCraft's registry. */
 const MAP = { open: 'file.open', save: 'file.save', undo: 'edit.undo', redo: 'edit.redo', clear: 'edit.select-none', fit: 'view.extents' };
@@ -29,7 +32,7 @@ const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true });
 
 export async function createCadcraftWorkspace({ root, doc, view, engine, cad, t, setCurrent, open3d, insertBlock, status, statusEl }) {
   const stage = root.querySelector('[data-stage]');
-  const base = await fromInput({ app: 'cadcraft', root, stage, map: MAP, status: statusEl, say: (text) => status(text || ''),
+  const base = await fromInput({ app: 'cadcraft', root, stage, map: MAP, more: true, status: statusEl, say: (text) => status(text || ''),
     panels: { left: root.querySelector('.cc-left'), right: root.querySelector('.cc-right') } });
   if (!base) return null;
   const I = window.ccInput;
@@ -37,7 +40,9 @@ export async function createCadcraftWorkspace({ root, doc, view, engine, cad, t,
   const cid = (id) => MAP[id] || id;
   const target = (c) => (c && c.sel ? root.querySelector(c.sel) || document.querySelector(c.sel) : null);
   const lazy3d = (c) => !!c?.in3d && !target(c);   // a 3D tool before the 3D tab has opened once: built, it opens the tab first
-  let api = null, ctx = null, loads = 0, lastView = null;
+  // FX.750: a command with no button anywhere (CREDITS, OPTIONKEYS: ribbon-only in the registry) runs by its typed name, as the command line would: it counts as built
+  const typedName = (c) => (c && c.tab && !c.in3d && !c.optional && !c.keyOnly && !target(c) ? (/\[data-cmd="([^"]+)"\]\s*$/.exec(c.sel || '') || [])[1] || '' : '');
+  let api = null, ctx = null, loads = 0, lastView = null, layersRight = false;
   const soon = () => api?.refresh();
 
   // ---- the document and its views ----
@@ -81,7 +86,7 @@ export async function createCadcraftWorkspace({ root, doc, view, engine, cad, t,
   const refsHere = (name) => [...doc.entities.values()].filter((e) => e.type === 'insert' && e.block === name).map((e) => e.id);
   function selectRefs(name) {
     const ids = refsHere(name);
-    cad.setSelection(new Set(ids));
+    if (!ids.length || !window.ccState?.select(ids)) cad.setSelection(new Set(ids));   // 0.11 UI.25: the row selects through the one state
     status(ids.length ? t('ws.pb.selected', { n: ids.length, name }) : t('ws.pb.none_here', { name }));
   }
   function renderBrowser() {
@@ -96,17 +101,17 @@ export async function createCadcraftWorkspace({ root, doc, view, engine, cad, t,
       el('i', { className: 'bi ' + v.icon, 'aria-hidden': 'true' }), ' ', v.name));
     const views = listViews();
     const sheetsSec = section('sheets', t('ws.pb.sheets'), null, views.map(viewItem), '',   // Model, 3D, then the sheets: the order of the tabs under the drawing
-      el('div', { className: 'cc-ws-pb-actions' }, el('button', { type: 'button', dataset: { wsPbRun: 'sheets.layout' } }, t('ws.pb.sheets.new'))));
+      el('div', { className: 'cc-ws-pb-actions' }, el('button', { type: 'button', className: 'btn-line btn-xs-cc', dataset: { wsPbRun: 'sheets.layout' } }, t('ws.pb.sheets.new'))));
     const blocksSec = section('blocks', t('ws.pb.blocks'), blocks.length, blocks.slice(0, 300).map((n) => el('li', {},
       el('button', { type: 'button', className: 'cc-ws-pb-go', dataset: { wsPbBlock: n }, title: t('ws.pb.select', { name: n }) }, n),
       el('span', { className: 'cc-muted' }, doc.blockUses(n) + '×'),
-      el('button', { type: 'button', className: 'cc-ws-pb-act', dataset: { wsPbInsert: n }, 'aria-label': t('ws.pb.insert.aria', { name: n }) }, t('ws.pb.insert')))), t('ws.pb.blocks.none'),
-      el('div', { className: 'cc-ws-pb-actions' }, el('button', { type: 'button', dataset: { wsPbRun: 'blocks.make' } }, t('ws.pb.blocks.make'))));
+      el('button', { type: 'button', className: 'cc-ws-pb-act btn-line btn-xs-cc', dataset: { wsPbInsert: n }, 'aria-label': t('ws.pb.insert.aria', { name: n }) }, t('ws.pb.insert')))), t('ws.pb.blocks.none'),
+      el('div', { className: 'cc-ws-pb-actions' }, el('button', { type: 'button', className: 'btn-line btn-xs-cc', dataset: { wsPbRun: 'blocks.make' } }, t('ws.pb.blocks.make'))));
     const xrefSec = section('xrefs', t('ws.pb.xrefs'), xs.length, xs.map((x) => el('li', {},
       el('button', { type: 'button', className: 'cc-ws-pb-go', dataset: { wsPbBlock: x.name }, title: x.path || x.name }, x.name),
       el('span', { className: 'cc-muted' }, x.loaded ? t('ws.pb.xref.loaded', { n: x.refs }) : t('ws.pb.xref.missing')))), t('ws.pb.xrefs.none'),
-      el('div', { className: 'cc-ws-pb-actions' }, el('button', { type: 'button', dataset: { wsPbRun: 'blocks.xattach' } }, t('ws.pb.xrefs.attach')),
-        el('button', { type: 'button', dataset: { wsPbRun: 'blocks.xref' } }, t('ws.pb.xrefs.manage'))));
+      el('div', { className: 'cc-ws-pb-actions' }, el('button', { type: 'button', className: 'btn-line btn-xs-cc', dataset: { wsPbRun: 'blocks.xattach' } }, t('ws.pb.xrefs.attach')),
+        el('button', { type: 'button', className: 'btn-line btn-xs-cc', dataset: { wsPbRun: 'blocks.xref' } }, t('ws.pb.xrefs.manage'))));
     // keep which sections are folded
     const open = Object.fromEntries([...browser.querySelectorAll('[data-ws-pb]')].map((d) => [d.dataset.wsPb, d.open]));
     for (const d of [sheetsSec, blocksSec, xrefSec]) if (d.dataset.wsPb in open) d.open = open[d.dataset.wsPb];
@@ -127,28 +132,65 @@ export async function createCadcraftWorkspace({ root, doc, view, engine, cad, t,
   const moveHome = (node, parent) => { if (!node || !parent) return; const h = document.createComment('workspace-cadcraft: home'); node.before(h); moved.push([node, h]); parent.append(node); };   // i18n-ignore: a comment node
   const backHome = () => { while (moved.length) { const [n, h] = moved.pop(); if (h.parentNode) { h.after(n); h.remove(); } } };
 
+  /** The panel the layout's Properties palette is in ('left-panel' | 'right-panel'), '' when the layout has none (FX.844). */
+  const propsHome = (b) => {
+    if (!b) return '';
+    const st = Array.isArray(b.stacks) ? b.stacks : [[b.upper].filter(Boolean), b.lower || []];
+    const i = st.findIndex((x) => x.includes('properties'));
+    if (i < 0) return '';
+    return i === 1 && b.place2 && st.length === 2 ? b.place2 : b.place;
+  };
   const tool = (id, block) => {
     const c = reg.get(cid(id));
     const r = base.tool(id, block);
-    return lazy3d(c) ? { ...r, built: true } : r;
+    return lazy3d(c) || typedName(c) ? { ...r, built: true } : r;
   };
+  // ---- 0.11 UI.25: the reverse channel (ccState.select / reveal / highlight). Refs: an entity id, 'entity:<id>' or { kind: 'entity', id } (a Problems line)
+  const entOf = (id) => doc.get(id) || (/^\d+$/.test(id) ? doc.get(Number(id)) : null) || null;   // refs carry strings; the drawing's ids may be numbers
+  const entIds = (ids) => (window.ccState?.refs(ids) || []).map((r) => [r, entOf(r.id)]).filter(([r, e]) => e && (!r.kind || r.kind === 'entity' || e.type === r.kind)).map(([, e]) => e.id);
+  function select(ids) { const got = entIds(ids); if (!got.length) return false; cad.setSelection(new Set(got)); soon(); return true; }
+  function reveal(ids) {
+    if (!select(ids)) return false;
+    const b = boundsOf(entIds(ids).map((id) => doc.get(id)).filter(Boolean), doc.blocks);
+    if (b) { const pad = Math.max(b.maxX - b.minX, b.maxY - b.minY, 1) * 0.25; view.fit({ minX: b.minX - pad, minY: b.minY - pad, maxX: b.maxX + pad, maxY: b.maxY + pad }); }
+    return true;
+  }
   const adapter = {
     ...base,
     t,
+    select, reveal, highlight: select,
     hide: ['.cc-tabs'],   // Model / 3D / sheets: the layout's view tabs take their place
     fill: '.cc-canvases',
     state: () => ({ document: 'd' + loads, name: doc.meta.name || t('ws.untitled'), dirty: !!doc.dirty, busy: !root.querySelector('[data-busy]')?.hidden,
-      selection: [...cad.selection], tool: engine.running || 'select', toolLabel: labelOfRunning(), other: false }),
+      selection: [...cad.selection], tool: engine.running || 'select', toolLabel: labelOfRunning(), other: false,
+      kinds: [...cad.selection].map((id) => doc.get(id)?.type), mode: on3d() ? '3d' : sheetOf() ? 'paper' : 'model', layer: doc.current.layer }),   // 0.11 UI.25: into ccState
     endTool() { if (engine.busy) engine.escape(); },
     ribbon: () => base.ribbon().map((tb) => ({ ...tb, groups: tb.groups.map((g) => {
       const keep = (id) => { const c = reg.get(id); return !(c?.optional && !c.in3d && !target(c)); };   // "Open in 3D" only where that app takes the drawing
-      return { ...g, large: g.large.filter(keep), stacks: g.stacks.map((s) => s.filter(keep)).filter((s) => s.length) };
-    }).filter((g) => g.large.length || g.stacks.length) })).filter((tb) => tb.groups.length),
-    toolbox: () => base.toolbox().map((g) => ({ ...g, tools: g.tools.filter((id) => target(reg.get(id))?.getAttribute('role') !== 'menuitem') })).filter((g) => g.tools.length),
+      const more = (g.more || []).filter(keep);   // FX.750: the rest of the group (its splits' other tools, the panel's More list) under the group's arrow
+      return { ...g, large: g.large.filter(keep), stacks: g.stacks.map((s) => s.filter(keep)).filter((s) => s.length), more };
+    }).filter((g) => g.large.length || g.stacks.length || g.more.length) })).filter((tb) => tb.groups.length),
+    // a group's More menu stays out of the toolbox, except the wall tools': every one of them is a tool of the Walls group (0.9 WT.1, walls-plan-10).
+    // 0.10 (owner 2026-11-11, "smaller toolbars is better"): in a layout with a toolbox column the toolbar is not shown as well (toolbarIn below; the
+    // engine marks the toolbar data-ws-in="toolbox"), and then the column is the one place for tools: each group's More menu becomes the
+    // group's More button in the column (`more`), a named list beside it.
+    toolbarIn: ['toolbox'], rowsMore: true,
+    toolbox: () => {
+      // FX.750: also whenever the layout hides the app's toolbar (tool rows, a tool palette): the group's More menu would otherwise have no button at all
+      const tbEl = base.toolbar?.(), whole = tbEl?.dataset.wsIn === 'toolbox' || (!!tbEl && (tbEl.hidden || getComputedStyle(tbEl).display === 'none'));
+      const inMenu = (id) => { const b = target(reg.get(id)); return b?.getAttribute('role') === 'menuitem' && !b.closest('[data-tb-key="Walls"]'); };
+      // ORS4 menu: the toolbar now reads File, Edit, View, then the tools; each group keeps the id it had (saved docks and a person's own layout name it)
+      const els = [...(base.toolbar?.()?.querySelectorAll('[role="group"]') || [])], WAS = ['File', 'Draw', 'Modify', 'Walls', 'Annotate', 'Parametric', 'Blocks', 'Sheets', 'Edit', 'View'];
+      const same = (g) => { const at = WAS.indexOf(els[Number(g.id.slice(2))]?.dataset.tbKey); return at < 0 ? g : { ...g, id: 'tb' + at }; };
+      // FX.750: commands that have a ribbon place but no control in the app toolbar go under their own group's More button, in every tool column and tool row
+      const LOOSE = { blocks: 'tb6', tools: 'tb9' }, loose = (gid) => [...reg.values()].filter((c) => LOOSE[c.group] === gid && !c.keyOnly && !c.in3d && !c.optional && !target(c)).map((c) => c.id);
+      return base.toolbox().map(same).map((g) => { const more = [...(whole ? g.tools.filter(inMenu) : []), ...loose(g.id)];
+        return { ...g, tools: g.tools.filter((id) => !inMenu(id)), ...(more.length ? { more } : {}) }; }).filter((g) => g.tools.length || g.more?.length);
+    },
     tool,
     can(id, block) {
       const c = reg.get(cid(id));
-      if (lazy3d(c)) return { enabled: true, reason: '' };
+      if (lazy3d(c) || (typedName(c) && cad.shortcuts)) return { enabled: true, reason: '' };
       const r = base.can(id, block);
       const b = target(c);
       if (!r.enabled && b?.disabled && !doc.count() && c?.id !== 'edit.undo' && c?.id !== 'edit.redo') return { enabled: false, reason: t('ws.why.empty') };
@@ -157,6 +199,7 @@ export async function createCadcraftWorkspace({ root, doc, view, engine, cad, t,
     },
     async run(id, block, button) {
       const c = reg.get(cid(id));
+      if (typedName(c) && cad.shortcuts) { if (on3d()) go('model'); await cad.shortcuts.run(typedName(c)); soon(); return; }
       if (lazy3d(c)) { await open3d(); for (let i = 0; i < 60 && !target(c); i++) await new Promise((r) => setTimeout(r, 50)); }
       return I.run(cid(id));
     },
@@ -185,14 +228,25 @@ export async function createCadcraftWorkspace({ root, doc, view, engine, cad, t,
       go: (id) => go(id),
       empty: (c) => c.tool('view.model', 'viewbar'),
     },
+    // 0.12 FX.306: the Multi-view style asks for four views; CadCraft gives its own split screen (panes.js, VPORTS '4': four panes of the drawing,
+    // each with its own pan and zoom, click one to work in it). flat = 2D panes, not a 3D view (no view cube from this). Leaving the style = one view.
+    viewports: { flat: true, set: (layout) => { cad.setPanes?.(layout === 'four' ? '4' : 'single'); } },
     entered(c) {
       ctx = c; lastView = viewNow();
+      layersRight = false;
       if (c.has('palettes')) {
         const right = root.querySelector('.cc-right') || document.querySelector('.cc-right');
-        moveHome(document.querySelector('.cc-right > .cc-sec:not([data-params-sec])'), propsBox);
-        moveHome(document.querySelector('[data-params-sec]'), propsBox);
-        // the palettes fill the left panel: Layers, the palette a drafter keeps open, goes to the right panel the Properties left
-        if (c.block('palettes')?.place === 'left-panel') moveHome(document.querySelector('[data-layers-sec]'), right);
+        const home = propsHome(c.block('palettes'));   // FX.844: which panel the layout puts the Properties palette in: 'left-panel', 'right-panel' or '' (not at all)
+        // Properties is taken out of its panel only when the layout has a Properties palette to put it in; a layout without one leaves the live grid where it is
+        if (home) {
+          // palettes in the RIGHT panel: the engine has already moved that panel's own sections into its "More panels" tab (.ws-model-slot), so Properties is looked for there too
+          // (2026-11-13: the Properties palette of Vector, Sketch, Rhino and PRO-cad4 was empty in CadCraft)
+          moveHome(document.querySelector('.cc-right > .cc-sec:not([data-params-sec])') || document.querySelector('.cc-right .ws-model-slot > .cc-sec:not([data-params-sec])'), propsBox);
+          moveHome(document.querySelector('[data-params-sec]'), propsBox);
+        }
+        // the palettes fill the left panel and Properties is among them: Layers, the palette a drafter keeps open, goes to the right panel the Properties left.
+        // With Properties in the right panel (or in no palette) the right panel is not emptied, so Layers stays where it is.
+        if (c.block('palettes')?.place === 'left-panel' && home === 'left-panel') { moveHome(document.querySelector('[data-layers-sec]'), right); moveHome(document.querySelector('[data-floors-sec]'), right); layersRight = true; }   // PLAN2D.8: Floors stays beside Layers
       }
       soon();
     },
@@ -206,9 +260,16 @@ export async function createCadcraftWorkspace({ root, doc, view, engine, cad, t,
       syncLayers();
       if (c.has('palettes')) {
         renderBrowser();
-        // the right panel holds Layers now, not Properties: its grip says so (the shell adds the grip; it may come after the layout mounts)
-        const g = c.block('palettes').place === 'left-panel' ? document.querySelector('.cc-right .shell-grip-name') : null;
-        if (g && !g.dataset.wsCcName) { g.dataset.wsCcName = g.textContent; g.textContent = t('ui.layers'); }
+        // the right panel holds Layers now, not Properties: its grip says so (the shell adds the grip; it may come after the layout mounts).
+        // The caption follows what the panel holds: it says Layers only while Layers is what is there, and the live property grid, wherever it is, says Properties.
+        const g = document.querySelector('.cc-right .shell-grip-name');
+        const holdsLayers = layersRight && !!document.querySelector('.cc-right [data-layers-sec]'), holdsProps = !!document.querySelector('.cc-right [data-props]');
+        if (g) {
+          const want = holdsLayers && !holdsProps ? t('ui.layers') : holdsLayers && holdsProps ? t('ws.props') + ' \u00b7 ' + t('ui.layers') : null;
+          if (want && !g.dataset.wsCcName) g.dataset.wsCcName = g.textContent;
+          if (want && g.textContent !== want) g.textContent = want;
+          if (!want && g.dataset.wsCcName) { g.textContent = g.dataset.wsCcName; delete g.dataset.wsCcName; }
+        }
       }
       // a command or the browser switched the view (LAYOUT, a sheet set): the open-views tabs follow it
       const now = viewNow();
@@ -222,5 +283,6 @@ export async function createCadcraftWorkspace({ root, doc, view, engine, cad, t,
   for (const n of [root.querySelector('[data-tabs]'), root.querySelector('[data-props]')]) if (n) watch.observe(n, { childList: true });
   const busyEl = root.querySelector('[data-busy]'); if (busyEl) watch.observe(busyEl, { attributes: true, attributeFilter: ['hidden'] });
   const promptEl = root.querySelector('[data-prompt]'); if (promptEl) watch.observe(promptEl, { childList: true, characterData: true, subtree: true });
+  window.ccState?.adapt?.(adapter);   // 0.11 UI.25: kinds, mode, view, layer and the Problems counts publish into ccState
   return { adapter, attach(e) { api = e; } };
 }

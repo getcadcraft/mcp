@@ -10,9 +10,15 @@
  */
 
 import { dimGeometry } from './dims.js';
-import { leaderGeometry, leaderStyle } from './leader.js';
-import { advance, advanceIn } from './font.js';
+import { shadowOf } from './ocs.js';   // MW.280: an object on a tilted plane, as the plan sees it
+import { wireBoxPrims } from './acis-plan.js';   // sg-2323: the plan wireframe of solids / meshes kept on a block (their boxes count for bounds and picking)
+import { bpParts } from './blockparams.js';   // 0.10 SU.1804: the objects one reference shows
+import { leaderGeometry, leaderStyle, leaderExtrasTx, leaderStretchMore } from './leader.js';   // ORS.15: + extra leader lines, block content
+import { advance, advanceIn, avgCharOf, bearingsOf, capOf, fontName, inkRise } from './font.js';
 import { richOf, heightFactor } from './mtext.js';
+import { lineDirs, bidiRuns } from './bidi-text.js';   // ORS.17: right-to-left text
+import { viewportOutline } from './vpclip.js';   // ORS.16: a clipped viewport's outline (that file imports nothing)
+import { turnGradient } from './hatch-gradient.js';   // ORS.7: a gradient fill's angle turns with its hatch (that file imports only i18n.js)
 import { points as splinePoints, valid as splineValid, editFit as splineEditFit, moveCtrl as splineMoveCtrl, polyline as splinePolyline } from './spline.js';
 
 export const TAU = Math.PI * 2;
@@ -119,6 +125,7 @@ export function clipInfinite(p, d, rect, ray = false) {
 
 /** Primitives of an entity in world coordinates. `blocks` (Map name → {base, entities}) for inserts. */
 export function prims(e, blocks = null, depth = 0) {
+  if (e.ext) e = shadowOf(e);
   switch (e.type) {
     case 'line': return [{ k: 'L', x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2 }];
     case 'circle': return [{ k: 'A', cx: e.cx, cy: e.cy, r: e.r, a0: 0, a1: TAU, full: true }];
@@ -134,7 +141,8 @@ export function prims(e, blocks = null, depth = 0) {
       if (!blk || depth > 16) return [];
       const m = insertMatrix(e, blk);
       const out = [];
-      for (const c of blk.entities) for (const p of prims(c, blocks, depth + 1)) out.push(...txPrim(p, m));
+      for (const c of (blk.bp ? bpParts(blk, e.bp) : blk.entities)) for (const p of prims(c, blocks, depth + 1)) out.push(...txPrim(p, m));
+      if (blk.solids?.length) for (const p of wireBoxPrims(blk.solids)) out.push(...txPrim(p, m));
       // attribute text counts for picking and bounds, not for snaps
       for (const t of attrTexts(e, blk)) for (const p of prims(t)) for (const q of txPrim(p, m)) out.push({ ...q, box: true });
       return out;
@@ -148,8 +156,8 @@ export function prims(e, blocks = null, depth = 0) {
       return out;
     }
     case 'viewport': {
-      const c = viewportCorners(e);
-      return c.map((p, i) => ({ k: 'L', x1: p.x, y1: p.y, x2: c[(i + 1) % 4].x, y2: c[(i + 1) % 4].y }));
+      const c = e.clip ? viewportOutline(e) : viewportCorners(e), n = c.length;   // ORS.16: its border is its outline
+      return c.map((p, i) => ({ k: 'L', x1: p.x, y1: p.y, x2: c[(i + 1) % n].x, y2: c[(i + 1) % n].y }));
     }
     case 'xline': case 'ray': {   // 0.5 DR.6: one long stand-in segment (FAR each way), for intersections, picking and trimming only
       const s = e.type === 'ray' ? 0 : -FAR;
@@ -253,12 +261,23 @@ function ellipsePrims(e) {
 export const LINE_SPACING = 5 / 3;  // × text height, baseline to baseline (AutoCAD's MTEXT default)
 /** Font size for a text height: CAD text height is the capital height (Helvetica's is 0.718 em). */
 export const FONT_EM = 1 / 0.718;
+/** Font size for a text height in a named face: its capitals are the height, as AutoCAD sets TrueType text (font.js capOf). */
+export const fontEm = (font) => 1 / capOf(font);
 
 /** Width of a line of a text entity's text, in drawing units (Helvetica metrics, see font.js). */
 let measureHook = null;
 /** SHX text (0.8 D8.7): a measurer (s, e) → width in drawing units, or null to leave the string to the built-in face (shx-text.js). */
 export function setTextMeasure(fn) { measureHook = fn; }
-export const textWidth = (s, e) => { const w = measureHook ? measureHook(s, e) : null; return w !== null && w !== undefined ? w : (e.font ? advanceIn(e.font, s) : advance(s)) / 1000 * e.h * FONT_EM * (e.wf || 1); };
+export const textWidth = (s, e) => { const w = measureHook ? measureHook(s, e) : null; return w !== null && w !== undefined ? w : (e.font ? advanceIn(e.font, s) : advance(s)) / 1000 * e.h * fontEm(e.font) * (e.wf || 1); };
+
+let faceHook = null;
+/**
+ * Stroke (SHX) fonts in a text's runs: (e, st) → the face a run is drawn in — { adv(str) → its width in text heights, capitals 1 high }
+ * — or null for the canvas' own faces. `st` is the run's style (its \F / \f font) or null for the text's own font (shx-text.js). A run
+ * drawn so is marked `shx` in the layout: its width, the line's wrap and the strokes all come from the one font.
+ */
+export function setRunFace(fn) { faceHook = fn; resetTextLayouts(); }
+const faceOf = (e, st) => (faceHook ? faceHook(e, st || null) : null);
 
 let layouts = new WeakMap();
 /** Forget every measured text (a font was loaded or removed). */
@@ -270,24 +289,152 @@ export function resetTextLayouts() { layouts = new WeakMap(); }
  * 'bottom', 'middle' or 'top' of the box; ha: 'left', 'center' or 'right'. `ls` scales the
  * line spacing. Cached per entity object (entities are replaced, never mutated).
  */
-export function textLayout(e) {
-  let lay = layouts.get(e);
+let textDecode = null;
+/** ORS.21: (e, rich) → null | { s, rich? }: the text as it reads when its font is an old 8-bit encoding (legacy-text.js); the stored string is not changed. */
+export function setTextDecode(fn) { textDecode = fn; resetTextLayouts(); }
+export function textLayout(e0) {
+  let lay = layouts.get(e0);
   if (lay) return lay;
+  let e = e0, rich = richOf(e0);   // inline format codes kept (mtext.js): each line also comes as styled runs
+  const shown = textDecode ? textDecode(e0, rich) : null;   // ORS.21
+  if (shown) { e = { ...e0, s: shown.s }; rich = shown.rich || null; }
   let lines = String(e.s).split('\n');
-  if (e.ww > 0) lines = lines.flatMap((l) => wrapLine(l, e));
-  const rich = richOf(e);   // inline format codes kept (mtext.js): each line also comes as styled runs
-  const runs = rich ? richRuns(lines, e, rich) : null;
-  const widths = runs ? runs.map((rs) => rs.reduce((a, r) => a + r.w, 0)) : lines.map((l) => textWidth(l, e));
+  let paras = null;
+  if (e.ww > 0) {
+    const wOf = rich ? richMeasure(e, rich) : undefined;   // 0.9.1: bigger or wider runs (\H, \W, a run's font) wrap by their own width
+    let off = 0;
+    paras = [];   // ORS.17: the paragraph each wrapped line came from (its first strong letter gives the line's direction)
+    lines = lines.flatMap((l) => { const out = wrapLine(l, e, wOf, off); off += l.length + 1; for (let k = 0; k < out.length; k++) paras.push(l); return out; });
+  }
+  const rtl = lineDirs(lines, paras);   // ORS.17: null when the text has nothing right-to-left (bidi-text.js)
+  const runs = rich ? bidiRuns(richRuns(lines, e, rich), rtl, e) : null;
+  const widths = runs ? runs.map((rs) => rs.reduce((a, r) => Math.max(a, r.x + r.w), 0)) : lines.map((l) => textWidth(l, e));   // to the end of the last run (a paragraph indent counts)
   const w = Math.max(...widths, e.h * 0.4);
   const ls = LINE_SPACING * (e.ls || 1);
-  const h = e.h * (1 + (lines.length - 1) * ls);
-  const x = e.ha === 'center' ? -w / 2 : e.ha === 'right' ? -w : 0;
-  const top = e.va === 'top' ? 0 : e.va === 'middle' ? h / 2 : e.va === 'bottom' ? h : e.h;
-  lay = { lines, widths, box: { x, y: top - h, w, h }, baselines: lines.map((_, k) => top - e.h - k * e.h * ls), ...(runs ? { runs } : {}) };
-  if (e && typeof e === 'object') layouts.set(e, lay);
+  // 0.9.1 (Imtaar): a line is as tall as its tallest run (\H), as in AutoCAD, so a line of bigger text no longer runs into the
+  // line above it. Text without height codes has every factor 1 and lays out exactly as before.
+  const hf = lines.map((_, k) => (runs && runs[k].length ? Math.max(...runs[k].map((r) => r.hf || 1)) : 1));
+  // A multi-line text's lines as AutoCAD sets them (measured in AutoCAD 2027): each line has a cell as tall as its tallest glyph — an
+  // accented capital is about 1.23 capitals — with the capitals' band in the middle of it, and between two cells a gap of a third of
+  // the upper line's height plus a third of the text's own. Lines of plain capitals at one height are 5/3 apart, as before.
+  const multi = lines.length > 1 || e.ww > 0 || !!rich;
+  const cell = lines.map((line, k) => lineCell(line, runs ? runs[k] : null, e, hf[k], multi));
+  const first = e.h * cell[0].a;
+  let h = first;
+  const drops = hf.map((f, k) => {   // each baseline below the first one
+    if (!k) return 0;
+    const more = cell[k - 1].d + (hf[k - 1] + 1 - 2 * f) / 3 + (cell[k].a - f);   // 0 for plain lines at the text's own height
+    h += e.h * f * ls + (more ? e.h * more * (e.ls || 1) : 0);
+    return h - first;
+  });
+  const foot = e.h * cell[cell.length - 1].d;   // the last cell ends below its baseline when its tallest glyph is taller than a capital
+  h += foot;
+  let x = e.ha === 'center' ? -w / 2 : e.ha === 'right' ? -w : 0, bw = w;
+  const top = e.va === 'top' ? 0 : e.va === 'middle' ? h / 2 : e.va === 'bottom' ? h : first;
+  // A paragraph with its own alignment (\pxqc, \pxqr, \pxql): its lines are set in the text's frame — the wrap width, or the widest
+  // line — whatever the attachment point says. `dx` is how far each line moves from where the attachment alone would put it.
+  // AutoCAD sets a line of a formatted text by its ink: the room the face leaves before the first letter and after the last one is
+  // not part of the line ("1" centred sits where its stroke is centred; a left line's first stroke is at the edge). `ends`: that room.
+  const pq = rich ? paraAligns(lines, e, rich) : null;
+  // A text in a stroke font (SHX): a multi-line text's line is set by its ink at both ends too; a single-line text starts at its point,
+  // room and all, and is centred or set right by where its last stroke ends (measured in AutoCAD 2027 on romans.shx and simplex.shx).
+  const pf = runs || rtl ? null : faceOf(e, null);
+  const ends = runs ? runs.map((rs, k) => (rtl && rtl[k] ? null : lineEnds(rs, e))) : pf ? lines.map((l) => plainEnds(l, pf, e, multi)) : null;
+  let dx = null;
+  if (pq || (ends && ends.some((b) => b && (b[0] || b[1])))) {
+    const F = e.ww > 0 ? e.ww : w, f0 = e.ha === 'center' ? -F / 2 : e.ha === 'right' ? -F : 0;
+    const own = (W) => (e.ha === 'center' ? -W / 2 : e.ha === 'right' ? -W : 0);
+    dx = widths.map((W, k) => {
+      if (!lines[k]) return 0;
+      const a = (pq && pq[k]) || (e.ha === 'center' || e.ha === 'right' ? e.ha : 'left'), b = (ends && ends[k]) || [0, 0];
+      return (pq && pq[k] ? f0 + (a === 'center' ? (F - W) / 2 : a === 'right' ? F - W : 0) - own(W) : 0) + (a === 'center' ? (b[1] - b[0]) / 2 : a === 'right' ? b[1] : -b[0]);
+    });
+    const l = widths.map((W, k) => own(W) + dx[k]);
+    x = Math.min(...l); bw = Math.max(Math.max(...l.map((v, k) => v + widths[k])) - x, e.h * 0.4);
+  }
+  lay = { lines, widths, box: { x, y: top - h, w: bw, h }, baselines: drops.map((d) => top - first - d), ...(runs ? { runs } : {}), ...(rtl ? { rtl } : {}), ...(dx ? { dx } : {}) };
+  if (e0 && typeof e0 === 'object') layouts.set(e0, lay);
   return lay;
 }
 
+/** The same for a line of a text without format codes in a stroke font. */
+function plainEnds(line, pf, e, multi) {
+  const b = pf.ends(line), k = e.h * (e.wf || 1);
+  return [multi ? b[0] * k : 0, b[1] * k];
+}
+/** The room before a line's first ink and after its last, in drawing units: [before, after] (font.js bearingsOf; a blank end has none). */
+function lineEnds(rs, e) {
+  const of = (r, last) => {
+    if (!r || r.tab || r.stack || !r.text) return 0;
+    const cs = [...r.text], ch = cs[last ? cs.length - 1 : 0];
+    if (!/\S/.test(ch)) return 0;
+    if (r.shx) return r.shx.ends(ch)[last ? 1 : 0] * e.h * (e.wf || 1) * r.hf * (r.st?.w || 1);   // a stroke font's own room
+    const b = bearingsOf(r.st?.font || e.font, ch, !!r.st?.b);
+    return (last ? b.r : b.l) / 1000 * e.h * (e.wf || 1) * r.hf * (r.st?.w || 1) * fontEm(r.st?.font || e.font) + (last ? r.sp || 0 : 0);   // tracking: nothing after the last letter
+  };
+  return [of(rs[0], false), of(rs[rs.length - 1], true)];
+}
+
+/**
+ * A line's cell in a multi-line text, in text heights: `a` from its top down to the baseline, `d` from the baseline down to its end.
+ * A run whose tallest glyph is r capitals tall (font.js inkRise) at height factor f takes f·(1 + r)/2 above the baseline and f·(r − 1)/2
+ * below; a line takes the most of its runs. A run of blanks taller than the line's letters counts 0.74 f above and 0.25 f below
+ * (a trailing blank left at another height: its line and the next one move apart in AutoCAD by about that much).
+ * A run in a stroke font (SHX) takes what its tallest glyph rises above the baseline — a bracket or an accented capital of simplex.shx is
+ * 25/21 of a capital — and nothing below: measured in AutoCAD 2027, a first line with "(" starts 0.19 of a height lower, a second line
+ * with one is 0.19 further from the first, and commas in a line move nothing.
+ */
+function lineCell(line, rs, e, f, multi) {
+  if (!multi) return { a: f, d: 0 };
+  const pf = rs ? null : faceOf(e, null);
+  if (pf) return { a: pf.rise(line), d: 0 };
+  if (!rs) { const r = inkRise(e.font, line); return { a: (1 + r) / 2, d: (r - 1) / 2 }; }
+  let a = 0, d = 0, tall = 0;
+  for (const r of rs) {
+    if (r.tab || !/\S/.test(r.text)) continue;
+    const k = r.hf || 1, rise = r.stack ? 1 : r.shx ? r.shx.rise(r.text) : inkRise(r.st?.font || e.font, r.text);
+    if (r.shx) a = Math.max(a, k * rise); else { a = Math.max(a, k * (1 + rise) / 2); d = Math.max(d, k * (rise - 1) / 2); }
+    tall = Math.max(tall, k);
+  }
+  if (!tall) return { a: f, d: 0 };   // a line of blanks: its own height
+  for (const r of rs) {
+    const k = r.hf || 1;
+    if ((r.tab || !/\S/.test(r.text)) && k > tall) { a = Math.max(a, 0.74 * k); d = Math.max(d, 0.25 * k); }
+  }
+  return { a, d };
+}
+
+/** A paragraph's indents and tab stops are in drawing units, or in text heights once a \px code said so (mtext.js). → the factor. */
+const paraUnit = (st, h) => (st?.px ? h : 1);
+/** A tab moves the next run to the paragraph's next own stop (\pt3,6: st.pt), and past the last of them to the next stop at a multiple of
+ *  4 × the text's own height, AutoCAD's default stops (a table typed with tabs: its columns line up; a tab was one blank before). */
+const tabStop = (x, h, st = null) => {
+  if (st?.pt) { const k = paraUnit(st, h); for (const t of st.pt) if (t * k > x + 1e-9) return t * k; }
+  const step = 4 * h;
+  return step > 0 ? (Math.floor(x / step + 1e-9) + 1) * step : x;
+};
+/** Where a line that starts at plain index i begins: its paragraph's left indent, plus the first-line indent on a paragraph's first line (\pi, \pl). */
+function indentAt(s, own, rich, i, h) {
+  const p0 = i > 0 ? s.lastIndexOf('\n', i - 1) + 1 : 0, st = rich.segs[own[p0]]?.st;
+  if (!st || (!st.pi && !st.pl)) return 0;
+  return Math.max(0, (st.pl || 0) + (i === p0 || /^\s*$/.test(s.slice(p0, i)) ? st.pi || 0 : 0)) * paraUnit(st, h);
+}
+/** Each line's paragraph alignment ('left' | 'center' | 'right' | null = by the attachment point), or null when no paragraph of the text sets one (\pxq…). */
+function paraAligns(lines, e, rich) {
+  if (!rich.segs.some((g) => g.st?.pq)) return null;
+  const own = [];
+  rich.segs.forEach((g, gi) => { for (let k = 0; k < g.text.length; k++) own.push(gi); });
+  const s = String(e.s);
+  let pos = 0;
+  return lines.map((line) => {
+    const i0 = line ? Math.max(pos, s.indexOf(line, pos)) : pos;
+    if (line) pos = i0 + line.length;
+    const p0 = i0 > 0 ? s.lastIndexOf('\n', i0 - 1) + 1 : 0;
+    return rich.segs[own[p0]]?.st?.pq || null;
+  });
+}
+/** Where line i of a laid-out text starts, in the text's own frame: by its alignment, moved by its paragraph's own (lay.dx). */
+export const lineLeft = (lay, i, e, W = lay.widths[i] ?? 0) => (e.ha === 'center' ? -W / 2 : e.ha === 'right' ? -W : 0) + (lay.dx ? lay.dx[i] || 0 : 0);
 /** A stacked fraction is set at this fraction of the text height, as the other programs set it by default. */
 export const STACK_SCALE = 0.7;
 /**
@@ -304,31 +451,82 @@ function richRuns(lines, e, rich) {
     const i0 = line ? Math.max(pos, s.indexOf(line, pos)) : pos;
     if (line) pos = i0 + line.length;
     const rs = [];
-    let x = 0;
+    let x = indentAt(s, own, rich, i0, e.h);   // a paragraph's indent (\pi first line, \pl the others)
     for (let k = 0; k < line.length;) {
       const gi = own[i0 + k], g = rich.segs[gi];
       let n = 1;
       while (k + n < line.length && own[i0 + k + n] === gi) n++;
       const text = line.slice(k, k + n);
       const hf = heightFactor(g?.st, e.h), wfac = g?.st?.w || 1;
+      const face = g?.tab ? null : faceOf(e, g?.st), hs = e.h * (e.wf || 1) * hf;   // a stroke font: widths in text heights
       let r;
-      if (g?.stack && n === g.text.length) {
-        const sw = STACK_SCALE * hf * Math.max(advance(g.stack.num), advance(g.stack.den)) / 1000 * em;
+      if (g?.tab) r = { text, st: g.st, x, w: tabStop(x, e.h, g.st) - x, hf, tab: true };   // to the next tab stop
+      else if (g?.stack && n === g.text.length) {
+        const sw = face ? STACK_SCALE * hs * Math.max(face.adv(g.stack.num), face.adv(g.stack.den)) : STACK_SCALE * hf * Math.max(advance(g.stack.num), advance(g.stack.den)) / 1000 * em;
         r = { text, st: g.st, x, w: sw, hf, stack: { num: g.stack.num, den: g.stack.den, sep: g.stack.sep } };
-      } else r = { text, st: g?.st, x, w: advanceIn(g?.st?.font || e.font, text) / 1000 * em * hf * wfac, hf };
+        if (face) r.shx = face;
+      } else if (face) r = { text, st: g?.st, x, w: face.adv(text) * shxTrack(g?.st) * hs * wfac, hf, shx: face };
+      else {
+        const unit = em * hf * wfac * fontEm(g?.st?.font || e.font) / FONT_EM / 1000, sp = trackOf(g?.st, e.font);
+        r = { text, st: g?.st, x, w: (advanceIn(g?.st?.font || e.font, text, !!g?.st?.b) + sp * [...text].length) * unit, hf };
+        if (sp) r.sp = sp * unit;   // \T tracking: this much more after every letter (mtext-draw.js, plot.js)
+      }
       rs.push(r); x += r.w; k += n;
     }
     return rs;
   });
 }
 
+/**
+ * MTEXT tracking (\T1.3): how much further on every letter of the run is set, in 1/1000 em; 0 without the code. AutoCAD keeps the letters
+ * as they are and adds (T − 1) average letter widths of the face after each (measured in AutoCAD 2027 on Arial Bold at \T1.3 and \T1.4:
+ * 0.144 and 0.19 em a letter, the face's average width being 0.48 em), so the line grows; under 1 the letters close up.
+ */
+const trackOf = (st, font) => (st?.tr > 0 && st.tr !== 1 ? (st.tr - 1) * avgCharOf(st.font || font, !!st.b) : 0);
+/** Tracking in a stroke font, which has no average width of its own: every letter's advance times T (the letters as they are). Not measured in AutoCAD. */
+export const shxTrack = (st) => (st?.tr > 0 ? st.tr : 1);
+
+/** A measurer (str, off) → width for a formatted text: `str` sits at `off` in the plain text, each character in its own run's height, width and font. */
+function richMeasure(e, rich) {
+  const own = [];
+  rich.segs.forEach((g, gi) => { for (let k = 0; k < g.text.length; k++) own.push(gi); });
+  const em = e.h * FONT_EM * (e.wf || 1), s = String(e.s), fit = wrapFit(e, true);
+  return (str, off) => {
+    let w = indentAt(s, own, rich, off, e.h);
+    for (let k = 0; k < str.length;) {
+      const gi = own[off + k], g = rich.segs[gi];
+      let n = 1;
+      while (k + n < str.length && own[off + k + n] === gi) n++;
+      const face = g?.tab ? null : faceOf(e, g?.st);
+      if (g?.tab) w = tabStop(w, e.h, g.st);
+      else if (face) w += face.adv(str.slice(k, k + n)) * shxTrack(g?.st) * e.h * (e.wf || 1) * heightFactor(g?.st, e.h) * (g?.st?.w || 1) / fit;   // (its own widths: not fitted to Arial's)
+      else { const part = str.slice(k, k + n); w += (advanceIn(g?.st?.font || e.font, part, !!g?.st?.b) + trackOf(g?.st, e.font) * [...part].length) / 1000 * em * heightFactor(g?.st, e.h) * (g?.st?.w || 1) * fontEm(g?.st?.font || e.font) / FONT_EM; }
+      k += n;
+    }
+    return w;
+  };
+}
+
 /** Break one line into lines no wider than the text's wrap width (a word longer than that keeps its own line). */
-function wrapLine(line, e) {
-  if (textWidth(line, e) <= e.ww) return [line];
+/**
+ * A line wraps where AutoCAD wraps it: when its letters (their widths added, no pair moved together, the blanks at its end left out)
+ * are longer than the text's width by more than an eighth of the text's height. Measured on AutoCAD 2027: a line 0.10 of a height over
+ * stays whole, lines 0.14 and 0.15 over lose their last word; a text AutoCAD sized to its words has the width of its longest line.
+ * The built-in face is counted in Arial's size: AutoCAD sets Arial's capitals (0.7163 of its size) to the text height, ours are
+ * Helvetica's 0.718, so our line is 0.24 % short. (There was 3 % of room, then half a per cent: a sheet's notes kept words AutoCAD
+ * takes to the next line, 25 lines for its 27.)
+ */
+const WRAP_ROOM_H = 0.12, ARIAL_FIT = 0.718 / 0.7163;
+const wrapFit = (e, rich) => (fontName(e.font) || (!rich && faceOf(e, null)) ? 1 : ARIAL_FIT);   // a stroke font is counted in its own widths
+function wrapLine(line, e, wOf = null, off = 0) {
+  const ww = e.ww + e.h * WRAP_ROOM_H, k = wrapFit(e, !!wOf);
+  wOf ||= (str) => textWidth(str, e);
+  if (wOf(line.trimEnd(), off) * k <= ww) return [line];
   const out = [];
-  let cur = '';
+  let cur = '', curOff = off, pos = off;   // where `cur` and the next word start in the whole text (a formatted text measures by place)
   for (const word of line.split(/(?<= )/)) {
-    if (cur && textWidth((cur + word).trimEnd(), e) > e.ww) { out.push(cur.trimEnd()); cur = word.trimStart(); } else cur += word;
+    if (cur && wOf((cur + word).trimEnd(), curOff) * k > ww) { out.push(cur.trimEnd()); cur = word.trimStart(); curOff = pos + word.length - cur.length; } else cur += word;
+    pos += word.length;
   }
   if (cur || !out.length) out.push(cur.trimEnd());
   return out;
@@ -518,13 +716,57 @@ export function entityBounds(e, blocks) {
   const b = emptyBounds();
   if (UNBOUNDED.has(e.type)) return b;   // construction lines have no extents (DR.6)
   if (e.type === 'point') { growPt(b, e.x, e.y); return b; }
+  if (e.type === 'insert') {
+    // 0.11 PERF.9 (perf-finish-11): the same primitives prims() lists for a reference, each grown into the box as it is made, so a block
+    // of 100,000 objects is never one array of 100,000 primitives (Plans.dwg: 140 ms and a 300 ms garbage collection in one task)
+    const blk = blocks?.get(e.block);
+    if (blk) {
+      const m = insertMatrix(e, blk);
+      for (const c of (blk.bp ? bpParts(blk, e.bp) : blk.entities)) for (const p of prims(c, blocks, 1)) for (const q of txPrim(p, m)) primBounds(q, b);
+      if (blk.solids?.length) for (const p of wireBoxPrims(blk.solids)) for (const q of txPrim(p, m)) primBounds(q, b);
+      for (const t of attrTexts(e, blk)) for (const p of prims(t)) for (const q of txPrim(p, m)) primBounds(q, b);
+    }
+    if (!validBounds(b)) growPt(b, e.x, e.y);
+    return b;
+  }
   for (const p of prims(e, blocks)) primBounds(p, b);
-  if (e.type === 'insert' && !validBounds(b)) growPt(b, e.x, e.y);
+  return b;
+}
+
+/** 0.11 PERF.9: entityBounds as a generator that pauses inside a big block reference (view.js cacheSteps); the same box. */
+export function* entityBoundsSteps(e, blocks) {
+  if (e.type !== 'insert') return entityBounds(e, blocks);
+  const b = emptyBounds(), blk = blocks?.get(e.block);
+  if (blk) {
+    const m = insertMatrix(e, blk);
+    // the block's own boxes (blockBox, kept per block object and shared by every reference of it) moved by the reference: no prims.
+    // Square to the axes (no turn, or a quarter turn) the moved box is exact; turned any other way, each part's box is moved, a little
+    // larger than the part. A stage block of 4.3 million points took 0.75 s here at every open.
+    const bb = !blk.bp && similarityScale(m) ? blockBox(blk, blocks, 0) : null;
+    if (bb) {
+      const square = Math.abs(m[1]) < 1e-12 * Math.abs(m[0]) || Math.abs(m[0]) < 1e-12 * Math.abs(m[1]);
+      const corners = (x) => { if (validBounds(x)) for (const [px, py] of [[x.minX, x.minY], [x.maxX, x.minY], [x.maxX, x.maxY], [x.minX, x.maxY]]) { const q = mApply(m, { x: px, y: py }); growPt(b, q.x, q.y); } };
+      if (square) corners(bb.ext);
+      else {
+        for (const x of bb.extBoxes) corners(x);
+        if (blk.solids?.length) for (const p of wireBoxPrims(blk.solids)) for (const q of txPrim(p, m)) primBounds(q, b);
+      }
+      for (const t of attrTexts(e, blk)) for (const p of prims(t)) for (const q of txPrim(p, m)) primBounds(q, b);
+      if (!validBounds(b)) growPt(b, e.x, e.y);
+      return b;
+    }
+    let n = 0;
+    for (const c of (blk.bp ? bpParts(blk, e.bp) : blk.entities)) { for (const p of prims(c, blocks, 1)) for (const q of txPrim(p, m)) primBounds(q, b); if (++n % 256 === 0) yield; }
+    if (blk.solids?.length) for (const p of wireBoxPrims(blk.solids)) for (const q of txPrim(p, m)) primBounds(q, b);
+    for (const t of attrTexts(e, blk)) for (const p of prims(t)) for (const q of txPrim(p, m)) primBounds(q, b);
+  }
+  if (!validBounds(b)) growPt(b, e.x, e.y);
   return b;
 }
 
 /** Distance from q to an entity (text and hatch count as hit anywhere inside). */
 export function distToEntity(e, q, blocks) {
+  if (e.ext) e = shadowOf(e);
   if (e.type === 'point') return dist(e, q);
   if (e.type === 'text' && pointInPoly(q, textCorners(e))) return 0;
   if (e.type === 'hatch' && e.loops.some((l) => pointInFlat(q, l))) return 0;
@@ -532,9 +774,201 @@ export function distToEntity(e, q, blocks) {
     const blk = blocks?.get(e.block);
     if (blk) { const m = insertMatrix(e, blk); if (attrTexts(e, blk).some((t) => pointInPoly(q, textCorners(txEntity(t, m))))) return 0; }
   }
+  if (e.type === 'insert') return distInsert(e, q, blocks, Infinity, 0);
   let best = Infinity;
   for (const p of prims(e, blocks)) best = Math.min(best, distToPrim(p, q));
   return best;
+}
+
+/**
+ * Distance from q to a block reference, the same as the nearest of its prims() but without making them all: q goes into the
+ * block's own coordinates and only the parts whose box is nearer than the best distance so far are measured, nearest box first.
+ * Picking under the pointer ran prims() on every move: a stage of scaffolding tubes (4.3 million points in one reference) took
+ * 1.8 s a move. A reference scaled unevenly, or a block with parametric parts, is measured the old way.
+ * (Contributed by Jordanalexz, PR getcadcraft/cadcraft#14.)
+ */
+function distInsert(e, q, blocks, best, depth) {
+  const blk = blocks?.get(e.block);
+  if (!blk || depth > 16) return best;
+  return distBlock(e, blk, insertMatrix(e, blk), q, blocks, best, depth);
+}
+/**
+ * distBlock through a transform that flattens (a scale of 0 one way: AutoCAD draws such a reference as a line): no way back into
+ * the block's coordinates, so each part's box goes out to the world instead (its corners through M) and only parts whose box there
+ * is nearer than the best are measured, in the world.
+ */
+function distFlat(e, blk, box, M, q, blocks, best, depth) {
+  const ents = blk.entities, order = [];
+  for (let i = 0; i < ents.length; i++) {
+    const b = box.boxes[i];
+    if (!b || !validBounds(b)) { order.push([0, i]); continue; }
+    const w = emptyBounds();
+    for (const [x, y] of [[b.minX, b.minY], [b.maxX, b.minY], [b.maxX, b.maxY], [b.minX, b.maxY]]) growPt(w, M[0] * x + M[2] * y + M[4], M[1] * x + M[3] * y + M[5]);
+    const d = boxDist(w, q);
+    if (d < best) order.push([d, i]);
+  }
+  order.sort((x, y) => x[0] - y[0]);
+  for (const [d, i] of order) {
+    if (d >= best) break;
+    const c = ents[i], nb = c.type === 'insert' ? blocks.get(c.block) : null;
+    if (nb && depth < 16) { best = Math.min(best, distBlock(c, nb, mMul(M, insertMatrix(c, nb)), q, blocks, best, depth + 1)); continue; }
+    if (c.type === 'insert') continue;
+    for (const p of prims(c, blocks, depth + 1)) for (const t of txPrim(p, M)) best = Math.min(best, distToPrim(t, q));
+  }
+  if (blk.solids?.length) for (const p of wireBoxPrims(blk.solids)) for (const t of txPrim(p, M)) best = Math.min(best, distToPrim(t, q));
+  for (const t of attrTexts(e, blk)) for (const p of prims(t)) for (const r of txPrim(p, M)) best = Math.min(best, distToPrim(r, q));
+  return best;
+}
+/** distBlock: a block with more parts than this measures them through a grid of their boxes (boxGrid), not one by one. */
+const GRID_MIN = 512;
+/**
+ * A grid over a block's part boxes (blockBox), kept with them: about 4 parts a cell, each part in every cell its box touches
+ * (a part spanning more than a quarter of the grid is 'loose', always measured). Picking in a block of 370,000 parts
+ * measured every box on each pointer move (140 ms); the grid measures those near the pointer.
+ */
+function boxGrid(box) {
+  if (box.grid !== undefined) return box.grid;
+  const all = box.all, n = box.boxes.length;
+  if (!all || !validBounds(all)) return (box.grid = null);
+  const W = Math.max(all.maxX - all.minX, 1e-9), H = Math.max(all.maxY - all.minY, 1e-9), side = Math.sqrt((W * H) / Math.max(1, n / 4));
+  const nx = Math.max(1, Math.min(2048, Math.ceil(W / side))), ny = Math.max(1, Math.min(2048, Math.ceil(H / side))), cw = W / nx, ch = H / ny;
+  const cells = new Array(nx * ny), loose = [];
+  for (let k = 0; k < n; k++) {
+    const b = box.boxes[k];
+    if (!b || !validBounds(b)) { loose.push(k); continue; }
+    const i0 = Math.max(0, Math.floor((b.minX - all.minX) / cw)), i1 = Math.min(nx - 1, Math.floor((b.maxX - all.minX) / cw));
+    const j0 = Math.max(0, Math.floor((b.minY - all.minY) / ch)), j1 = Math.min(ny - 1, Math.floor((b.maxY - all.minY) / ch));
+    if ((i1 - i0 + 1) * (j1 - j0 + 1) > Math.max(16, (nx * ny) / 16)) { loose.push(k); continue; }
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) (cells[j * nx + i] ||= []).push(k);
+  }
+  return (box.grid = { nx, ny, cw, ch, x0: all.minX, y0: all.minY, cells, loose, seen: new Uint32Array(n), stamp: 0 });
+}
+/** The smallest stretch of m's linear part (its smaller singular value): no distance shrinks by more through m. */
+function minStretch(m) {
+  const [a, b, c, d] = m, E = (a * a + b * b + c * c + d * d) / 2, det = Math.abs(a * d - b * c);
+  return Math.sqrt(Math.max(0, E - Math.sqrt(Math.max(0, E * E - det * det))));
+}
+/**
+ * distInsert for reference e of blk through M (blk's coordinates → world, nested references included): q goes into the block's
+ * coordinates, a part's box nearer than the best so far (through M's smallest stretch) is measured, nearest first. Through a
+ * similarity a part is measured in the block's coordinates; a reference scaled unevenly (sx ≠ sy, anywhere in the nesting)
+ * measures only those parts' prims in the world, instead of all of them (the stage's unevenly scaled trusses: 1 s a move).
+ */
+function distBlock(e, blk, M, q, blocks, best, depth) {
+  const sc = similarityScale(M), smin = sc || minStretch(M), inv = smin > 1e-12 && !blk.bp ? mInverse(M) : null;
+  const box = !blk.bp ? blockBox(blk, blocks, 0) : null;
+  if (box && !inv) return distFlat(e, blk, box, M, q, blocks, best, depth);
+  if (!box) {   // parametric parts: its prims, through what is above it
+    const up = depth ? mMul(M, mInverse(insertMatrix(e, blk)) || [1, 0, 0, 1, 0, 0]) : null;
+    for (const p of prims(e, blocks, depth)) { if (!up) { best = Math.min(best, distToPrim(p, q)); continue; } for (const t of txPrim(p, up)) best = Math.min(best, distToPrim(t, q)); }
+    return best;
+  }
+  const qb = mApply(inv, q), ents = blk.entities;
+  const measure = (i) => {
+    const c = ents[i], nb = c.type === 'insert' ? blocks.get(c.block) : null;
+    if (nb && depth < 16) { best = Math.min(best, distBlock(c, nb, mMul(M, insertMatrix(c, nb)), q, blocks, best, depth + 1)); return; }
+    if (c.type === 'insert') return;
+    if (sc) { for (const p of prims(c, blocks, depth + 1)) best = Math.min(best, distToPrim(p, qb) * sc); }
+    else for (const p of prims(c, blocks, depth + 1)) for (const t of txPrim(p, M)) best = Math.min(best, distToPrim(t, q));
+  };
+  const grid = ents.length > GRID_MIN ? boxGrid(box) : null;
+  if (grid) {   // a block of many parts: the parts in the grid cells round qb, ring by ring, until a ring is farther than the best so far
+    const { nx, ny, cw, ch, x0, y0, cells, loose } = grid, seen = grid.seen, stamp = ++grid.stamp;
+    const visit = (i) => { if (seen[i] === stamp) return; seen[i] = stamp; const d = boxDist(box.boxes[i], qb) * smin; if (d < best) measure(i); };
+    for (const i of loose) visit(i);
+    const ci = Math.max(0, Math.min(nx - 1, Math.floor((qb.x - x0) / cw))), cj = Math.max(0, Math.min(ny - 1, Math.floor((qb.y - y0) / ch)));   // outside: from the nearest cell (no part is nearer qb than its projection on the grid is)
+    const outside = Math.hypot(Math.max(x0 - qb.x, 0, qb.x - (x0 + nx * cw)), Math.max(y0 - qb.y, 0, qb.y - (y0 + ny * ch)));
+    const maxR = Math.max(ci, nx - 1 - ci, cj, ny - 1 - cj, 0);
+    for (let r = 0; r <= maxR; r++) {
+      if (Math.max(outside, (r - 1) * Math.min(cw, ch)) * smin >= best) break;
+      for (let j = cj - r; j <= cj + r; j++) {
+        if (j < 0 || j >= ny) continue;
+        const edge = j === cj - r || j === cj + r;
+        for (let i = ci - r; i <= ci + r; i += edge || r === 0 ? 1 : 2 * r) { if (i < 0 || i >= nx) continue; const cell = cells[j * nx + i]; if (cell) for (const k of cell) visit(k); }
+      }
+    }
+  } else {
+    const order = [];
+    for (let i = 0; i < ents.length; i++) { const d = boxDist(box.boxes[i], qb) * smin; if (d < best) order.push([d, i]); }
+    order.sort((x, y) => x[0] - y[0]);
+    for (const [d, i] of order) { if (d >= best) break; measure(i); }
+  }
+  if (blk.solids?.length) for (const p of wireBoxPrims(blk.solids)) for (const t of txPrim(p, M)) best = Math.min(best, distToPrim(t, q));
+  for (const t of attrTexts(e, blk)) for (const p of prims(t)) for (const r of txPrim(p, M)) best = Math.min(best, distToPrim(r, q));
+  return best;
+}
+/**
+ * The prims of e that can come within r of q: for a block reference, only the parts whose box does (the same prims prims()
+ * makes for them, in the same order); everything else as prims() has it. Object snaps run on every pointer move and only keep
+ * points within the aperture, so the parts farther away never count (the scaffolding stage above: 4.3 million points a move).
+ */
+export function primsNear(e, blocks, q, r, depth = 0) {
+  if (e.type !== 'insert') return prims(e, blocks, depth);
+  const blk = blocks?.get(e.block);
+  if (!blk || depth > 16) return [];
+  const m = insertMatrix(e, blk), sc = similarityScale(m), inv = sc && !blk.bp ? mInverse(m) : null;
+  const box = inv ? blockBox(blk, blocks, 0) : null;
+  if (!box) return prims(e, blocks, depth);
+  const qb = mApply(inv, q), rb = r * Math.SQRT2 / sc, out = [];   // r√2: a snap keeps points in the square of side 2r
+  blk.entities.forEach((c, i) => { if (boxDist(box.boxes[i], qb) <= rb) for (const p of primsNear(c, blocks, qb, r / sc, depth + 1)) out.push(...txPrim(p, m)); });
+  if (blk.solids?.length) for (const p of wireBoxPrims(blk.solids)) out.push(...txPrim(p, m));
+  for (const t of attrTexts(e, blk)) for (const p of prims(t)) for (const r2 of txPrim(p, m)) out.push({ ...r2, box: true });
+  return out;
+}
+/** The scale of a matrix that only turns, mirrors, moves and scales evenly; null for any other. */
+function similarityScale(m) {
+  const sx = Math.hypot(m[0], m[1]), sy = Math.hypot(m[2], m[3]);
+  if (!(sx > 0) || Math.abs(sx - sy) > 1e-9 * sx || Math.abs(m[0] * m[2] + m[1] * m[3]) > 1e-9 * sx * sx) return null;
+  return sx;
+}
+/** The box of each of a block's objects in its own coordinates (blockBox, kept per block), or null (parametric parts, nested too deep). */
+export function blockChildBoxes(blk, blocks) { const b = blk && !blk.bp ? blockBox(blk, blocks, 0) : null; return b ? b.boxes : null; }
+/** The box of all a block's objects in its own coordinates (blockBox, kept per block), or null (parametric parts, nested too deep). */
+export function blockExtents(blk, blocks) { const b = blk ? blockBox(blk, blocks, 0) : null; return b ? b.ext : null; }
+const boxDist = (b, p) => (b && validBounds(b) ? Math.hypot(Math.max(b.minX - p.x, 0, p.x - b.maxX), Math.max(b.minY - p.y, 0, p.y - b.maxY)) : Infinity);
+/**
+ * Per block object: the box of each of its objects (in the block's coordinates) and of all of them, kept while the block and the blocks it
+ * uses are the same objects. `boxes` / `all` reach the centres of arcs and circles too (a centre snap is there, off the curve); `extBoxes` /
+ * `ext` are the objects' own extents. A polyline's nearly straight arc has its centre kilometres away, so extents never use `all`.
+ */
+const blockBoxes = new WeakMap();
+function blockBox(blk, blocks, depth) {
+  if (depth > 16 || blk.bp) return null;
+  const hit = blockBoxes.get(blk), gen = blocks?.gen;
+  if (hit && hit.ents === blk.entities && hit.n === blk.entities.length && hit.blocks === blocks) {
+    if (gen !== undefined && hit.gen === gen) return hit;   // checked since the drawing last changed (doc.js blocks.gen): not again on every pointer move
+    if (hit.deps.every(([n, o]) => blocks.get(n) === o && blockBox(o, blocks, depth + 1))) { hit.gen = gen; return hit; }
+  }
+  const deps = [], boxes = [], all = emptyBounds(), extBoxes = [], ext = emptyBounds();
+  for (const c of blk.entities) {
+    let b, eb;
+    if (c.type === 'insert') {
+      const nb = blocks.get(c.block);
+      if (nb) deps.push([c.block, nb]);
+      const inner = nb && !nb.bp ? blockBox(nb, blocks, depth + 1) : null;
+      if (inner) {
+        const mm = insertMatrix(c, nb);
+        const moved = (ib) => {
+          const r = emptyBounds();
+          if (validBounds(ib)) for (const [x, y] of [[ib.minX, ib.minY], [ib.maxX, ib.minY], [ib.maxX, ib.maxY], [ib.minX, ib.maxY]]) { const p = mApply(mm, { x, y }); growPt(r, p.x, p.y); }
+          for (const t of attrTexts(c, nb)) for (const p of prims(t)) for (const q of txPrim(p, mm)) primBounds(q, r);
+          return r;
+        };
+        b = moved(inner.all);
+        eb = moved(inner.ext);
+      } else b = eb = entityBounds(c, blocks);
+    } else {   // its box, grown to the centres of its arcs and circles (a centre snap is there, off the curve)
+      b = eb = entityBounds(c, blocks);
+      for (const p of prims(c, blocks, depth + 1)) if (p.k === 'A') { if (b === eb) b = { ...eb }; growPt(b, p.cx, p.cy); }
+    }
+    boxes.push(b); extBoxes.push(eb);
+    if (validBounds(b)) { growPt(all, b.minX, b.minY); growPt(all, b.maxX, b.maxY); }
+    if (validBounds(eb)) { growPt(ext, eb.minX, eb.minY); growPt(ext, eb.maxX, eb.maxY); }
+  }
+  if (blk.solids?.length) for (const p of wireBoxPrims(blk.solids)) { primBounds(p, all); primBounds(p, ext); }
+  const out = { ents: blk.entities, n: blk.entities.length, blocks, deps, boxes, all, extBoxes, ext, gen: blocks?.gen };
+  blockBoxes.set(blk, out);
+  return out;
 }
 
 export function pointInPoly(q, pts) {
@@ -568,7 +1002,10 @@ export function inWindow(e, w, crossing, blocks) {
     if (s.x >= w.minX && s.x <= w.maxX && s.y >= w.minY && s.y <= w.maxY) return true;
     for (const ed of edges) if (intersect(p, ed).length) return true;
   }
-  if (e.type === 'text' || e.type === 'hatch') return true;   // the window sits inside its box
+  if (e.type === 'text') return true;   // the window sits inside its box
+  // a hatch only when the window sits inside its area, as a click inside it picks it (distToEntity): a hatch of several apart
+  // loops (a street's crossings in one object) has a box mostly empty, and a crossing window anywhere in it took the hatch along
+  if (e.type === 'hatch') { const c = { x: (w.minX + w.maxX) / 2, y: (w.minY + w.maxY) / 2 }; return (e.loops || []).some((l) => pointInFlat(c, l)); }
   return false;
 }
 
@@ -636,8 +1073,78 @@ export function resolveTangent(t, other) {
   return cands.reduce((m, q) => (dist(q, t.near) < dist(m, t.near) ? q : m));
 }
 
-/** Snap candidates of one entity near q (within r world units). */
-export function snapPoints(e, q, r, kinds, blocks, base) {
+/**
+ * Deferred perpendicular (0.14 MW.200). A deferred perpendicular is { c, near }: c the picked piece of an object (a straight
+ * piece { k: 'L', x1, y1, x2, y2 } or a round one { k: 'A', cx, cy, r }), near where it was picked.
+ * resolveDeferred(first, other) answers a line whose first end is a deferred snap, `first` being { tan } or { per }, once the
+ * other end is known (a point, which may itself carry .tan or .per) → the first end { x, y }, or [first, second] when both
+ * ends were deferred, or null / { no: 'parallel' } when no line fits. The foot of a perpendicular may lie on the extension of
+ * the piece picked (past a segment's end, or off an arc's sweep): the line is still square to it.
+ */
+const footOnLine = (p, c) => {
+  const dx = c.x2 - c.x1, dy = c.y2 - c.y1, l2 = dx * dx + dy * dy;
+  if (!(l2 > 0)) return null;
+  const t = ((p.x - c.x1) * dx + (p.y - c.y1) * dy) / l2;
+  return { x: c.x1 + t * dx, y: c.y1 + t * dy };
+};
+/** The two ends of the circle's diameter along the direction (ux, uy). */
+const diameterEnds = (c, ux, uy) => {
+  const l = Math.hypot(ux, uy);
+  if (!(l > EPS)) return [];
+  const x = (ux / l) * c.r, y = (uy / l) * c.r;
+  return [{ x: c.cx + x, y: c.cy + y }, { x: c.cx - x, y: c.cy - y }];
+};
+const nearestTo = (list, q) => (list.length ? list.reduce((m, p) => (dist(p, q) < dist(m, q) ? p : m)) : null);
+/** The foot of the perpendicular from point p on the deferred piece (a round one: of its two feet, the one nearer the pick). */
+export function perpFoot(per, p) {
+  const c = per.c;
+  if (c.k === 'L') return footOnLine(p, c);
+  return nearestTo(diameterEnds(c, p.x - c.cx, p.y - c.cy), per.near);
+}
+/** The line square to both deferred pieces → [on a, on b], null, or { no: 'parallel' } for two lines that are not parallel. */
+function perpPair(a, b) {
+  const A = a.c, B = b.c;
+  if (A.k === 'L' && B.k === 'L') {
+    const ux = A.x2 - A.x1, uy = A.y2 - A.y1, vx = B.x2 - B.x1, vy = B.y2 - B.y1;
+    if (Math.abs(ux * vy - uy * vx) > 1e-9 * Math.hypot(ux, uy) * Math.hypot(vx, vy)) return { no: 'parallel' };
+    const p = footOnLine(a.near, A), q = p && footOnLine(p, B);
+    return q && dist(p, q) > EPS ? [p, q] : null;
+  }
+  if (A.k === 'L') {   // square to a line and to a circle: through the center
+    const f = footOnLine({ x: B.cx, y: B.cy }, A);
+    const q = nearestTo(diameterEnds(B, -(A.y2 - A.y1), A.x2 - A.x1), b.near);
+    return f && q && dist(f, q) > EPS ? [f, q] : null;
+  }
+  if (B.k === 'L') { const r = perpPair(b, a); return r && [r[1], r[0]]; }
+  const dx = B.cx - A.cx, dy = B.cy - A.cy, p = nearestTo(diameterEnds(A, dx, dy), a.near), q = nearestTo(diameterEnds(B, dx, dy), b.near);   // two circles: along the line of centers
+  return p && q && dist(p, q) > EPS ? [p, q] : null;
+}
+/** A line touching the tangent's circle and square to the perpendicular's piece → [touch point, foot], or null. */
+function tanPerp(tan, per) {
+  const T = tan.c, P = per.c;
+  if (P.k === 'L') {   // the line runs along P's normal, so it touches where the radius runs along P
+    const touches = diameterEnds(T, P.x2 - P.x1, P.y2 - P.y1).map((q) => [q, footOnLine(q, P)]).filter(([q, f]) => f && dist(q, f) > EPS);
+    return touches.length ? touches.reduce((m, x) => (dist(x[0], tan.near) < dist(m[0], tan.near) ? x : m)) : null;
+  }
+  const pc = { x: P.cx, y: P.cy };   // square to a circle: through its center
+  const touch = nearestTo(tangentFrom(pc, T), tan.near);
+  if (!touch) return null;
+  const foot = nearestTo(diameterEnds(P, touch.x - pc.x, touch.y - pc.y), per.near);
+  return foot && dist(touch, foot) > EPS ? [touch, foot] : null;
+}
+export function resolveDeferred(first, other) {
+  if (first.tan) {
+    if (other?.per) return tanPerp(first.tan, other.per);
+    return resolveTangent(first.tan, other);
+  }
+  if (other?.per) return perpPair(first.per, other.per);
+  if (other?.tan) { const r = tanPerp(other.tan, first.per); return r && [r[1], r[0]]; }
+  const f = perpFoot(first.per, other);
+  return f && dist(f, other) > EPS ? f : null;
+}
+
+/** Snap candidates of one entity near q (within r world units). defer: the prompt takes a deferred perpendicular (no base point). */
+export function snapPoints(e, q, r, kinds, blocks, base, defer = false) {
   const out = [];
   const add = (kind, p) => { if (kinds.has(kind) && Math.abs(p.x - q.x) <= r && Math.abs(p.y - q.y) <= r) out.push({ kind, x: p.x, y: p.y }); };
   if (e.type === 'point') { add('node', e); return out; }
@@ -646,10 +1153,11 @@ export function snapPoints(e, q, r, kinds, blocks, base) {
   if (UNBOUNDED.has(e.type)) {   // no end or mid: only nearest and perpendicular here (intersections come from view.snap)
     const p = prims(e)[0];
     if (base && kinds.has('perp')) { const t = primParam(p, base, false); if (t >= 0 && t <= 1) add('perp', primPoint(p, t)); }
+    if (defer && !base && kinds.has('perp')) deferPerp(out, p, q, r, e);
     if (kinds.has('near')) { const n = primPoint(p, primParam(p, q)); if (dist(n, q) <= r) out.push({ kind: 'near', x: n.x, y: n.y }); }
     return out;
   }
-  const ps = prims(e, blocks);
+  const ps = primsNear(e, blocks, q, r);   // a block reference: only its parts near q (every point added below is within r of q)
   for (const p of ps) {
     if (p.box) continue;
     if (p.k === 'L') {
@@ -664,6 +1172,7 @@ export function snapPoints(e, q, r, kinds, blocks, base) {
       if (p.k === 'L') { const t = primParam(p, base, false); if (t >= 0 && t <= 1) add('perp', primPoint(p, t)); }
       else { const a = Math.atan2(base.y - p.cy, base.x - p.cx); if (onSweep(a, p.a0, p.a1)) add('perp', { x: p.cx + p.r * Math.cos(a), y: p.cy + p.r * Math.sin(a) }); }
     }
+    if (defer && !base && kinds.has('perp') && (e.type === 'line' || e.type === 'arc' || e.type === 'circle' || e.type === 'poly' || e.type === 'insert')) deferPerp(out, p, q, r);   // ellipses and splines: not built
     if (kinds.has('tan') && p.k === 'A') {   // DR.3: from the base point, the touch points on the arc; no base yet: deferred
       const c = { cx: p.cx, cy: p.cy, r: p.r };
       if (base) { for (const q of tangentFrom(base, c)) if (onSweep(Math.atan2(q.y - p.cy, q.x - p.cx), p.a0, p.a1)) add('tan', q); }
@@ -677,11 +1186,23 @@ export function snapPoints(e, q, r, kinds, blocks, base) {
   return out;
 }
 
+/** MW.200: the pointer on a piece with nothing to measure from yet: a deferred perpendicular at the nearest point of it. A real
+ *  point (end, midpoint, intersection …) under the pointer wins over it (pr). line: a construction line or ray itself (its prim is
+ *  a very long stand-in segment: the foot is worked from its own point and direction instead). */
+function deferPerp(out, p, q, r, line = null) {
+  const n = primPoint(p, primParam(p, q));
+  if (!(dist(n, q) <= r)) return;
+  const piece = line ? { k: 'L', x1: line.x, y1: line.y, x2: line.x + line.dx, y2: line.y + line.dy }
+    : p.k === 'A' ? { k: 'A', cx: p.cx, cy: p.cy, r: p.r } : { k: 'L', x1: p.x1, y1: p.y1, x2: p.x2, y2: p.y2 };
+  out.push({ kind: 'perp', x: n.x, y: n.y, defer: piece, pr: 8 });
+}
+
 // ---------------------------------------------------------------------------
 // Transforms of entities (move, rotate, scale, mirror, grips)
 
 /** A new entity: e put through the affine m (similar transforms only, except inserts and text). */
 export function txEntity(e, m) {
+  if (e.ext) e = shadowOf(e);   // MW.280: moved, turned or scaled on a 2D tab, an object on a tilted plane becomes its plan shadow
   const P = (x, y) => mApply(m, { x, y });
   const sim = mSimilar(m) || { s: Math.sqrt(Math.abs(mDet(m))), rot: Math.atan2(m[1], m[0]), flip: mDet(m) < 0 };
   switch (e.type) {
@@ -730,6 +1251,7 @@ export function txEntity(e, m) {
     }
     case 'hatch': {
       const out = { ...e, loops: e.loops.map((l) => { const o = []; for (let i = 0; i + 1 < l.length; i += 2) { const p = P(l[i], l[i + 1]); o.push(p.x, p.y); } return o; }) };
+      if (e.xd?.CADCRAFT_GRAD) return turnGradient(out, sim.rot, sim.flip);   // ORS.7
       if (!e.solid) {   // the pattern goes with the hatch (0.9 PLAN2D.1): its origin always; a built-in pattern's angle and scale on a turn or scale, not a mirror
         const o = P(e.ox || 0, e.oy || 0);
         if (o.x) out.ox = o.x; else delete out.ox;
@@ -744,8 +1266,8 @@ export function txEntity(e, m) {
     case 'dim': {
       const out = { ...e };
       delete out.block;                     // its imported geometry no longer fits: draw it again
-      for (const k of ['p1', 'p2', 'c', 'loc']) if (e[k]) out[k] = P(e[k].x, e[k].y);
-      if (e.kind === 'linear') { const u = { x: m[0] * Math.cos(e.rot || 0) + m[2] * Math.sin(e.rot || 0), y: m[1] * Math.cos(e.rot || 0) + m[3] * Math.sin(e.rot || 0) }; out.rot = normAngle(Math.atan2(u.y, u.x)); }
+      for (const k of ['p1', 'p2', 'c', 'loc', 'tp']) if (e[k]) out[k] = P(e[k].x, e[k].y);   // tp: text put by hand (dimtext-grip.js)
+      if (e.kind === 'linear' || e.kind === 'ordinate') { const u = { x: m[0] * Math.cos(e.rot || 0) + m[2] * Math.sin(e.rot || 0), y: m[1] * Math.cos(e.rot || 0) + m[3] * Math.sin(e.rot || 0) }; out.rot = normAngle(Math.atan2(u.y, u.x)); }   // ORS.6: an ordinate dimension's datum axes turn with it
       return out;
     }
     case 'viewport': {
@@ -761,7 +1283,7 @@ export function txEntity(e, m) {
       // the landing keeps pointing the way it pointed (a mirror can turn it round); the text stays level
       const far = P(last.x + (e.dir === -1 ? -1 : 1), last.y), q = pts[pts.length - 1];
       const st = leaderStyle(e), k = sim.s;
-      return { ...e, pts, dir: far.x >= q.x ? 1 : -1, h: (e.h || st.asz) * k, ...(e.ww ? { ww: e.ww * k } : {}), st: { ...st, asz: st.asz * k, dogleg: st.dogleg * k, gap: st.gap * k } };
+      return { ...e, pts, dir: far.x >= q.x ? 1 : -1, h: (e.h || st.asz) * k, ...(e.ww ? { ww: e.ww * k } : {}), st: { ...st, asz: st.asz * k, dogleg: st.dogleg * k, gap: st.gap * k }, ...leaderExtrasTx(e, P, k) };   // ORS.15: its other leader lines and block content come too
     }
     default: return { ...e };
   }
@@ -769,6 +1291,8 @@ export function txEntity(e, m) {
 
 /** Add-on objects' grips (0.4 part 2 A.4, addons/objects.js): { grips(e) → list | null, gripMove(e, key, to) → e | null }. */
 export const gripHooks = new Set();
+/** A plain polyline's side and end grips: pline-grips.js fills this in when it loads (0.14 MW.191); without it, vertex grips only. */
+export const polyGrip = { grips: null, move: null };
 
 /** Grip points of an entity: [{ x, y, key }]. Moving a grip = gripMove(e, key, dx, dy). */
 export function grips(e) {
@@ -777,7 +1301,7 @@ export function grips(e) {
     case 'line': return [{ x: e.x1, y: e.y1, key: 'p1' }, { x: (e.x1 + e.x2) / 2, y: (e.y1 + e.y2) / 2, key: 'mid' }, { x: e.x2, y: e.y2, key: 'p2' }];
     case 'circle': return [{ x: e.cx, y: e.cy, key: 'c' }, ...[0, 1, 2, 3].map((k) => ({ x: e.cx + e.r * Math.cos(k * Math.PI / 2), y: e.cy + e.r * Math.sin(k * Math.PI / 2), key: 'r' }))];
     case 'arc': return [{ x: e.cx, y: e.cy, key: 'c' }, { ...polar({ x: e.cx, y: e.cy }, e.a0, e.r), key: 'a0' }, { ...polar({ x: e.cx, y: e.cy }, e.a1, e.r), key: 'a1' }];
-    case 'poly': return e.pts.map((p, i) => ({ x: p.x, y: p.y, key: 'v' + i }));
+    case 'poly': return polyGrip.grips ? polyGrip.grips(e) : e.pts.map((p, i) => ({ x: p.x, y: p.y, key: 'v' + i }));
     case 'ellipse': return [{ x: e.cx, y: e.cy, key: 'c' }];
     case 'spline': return e.fit ? e.fit.map((p, i) => ({ x: p.x, y: p.y, key: 'f' + i })) : e.ctrl.slice(0, e.periodic ? e.ctrl.length - e.degree : e.ctrl.length).map((p, i) => ({ x: p.x, y: p.y, key: 'c' + i }));
     case 'text': case 'point': case 'insert': case 'xline': case 'ray': return [{ x: e.x, y: e.y, key: 'p' }];
@@ -799,7 +1323,7 @@ export function gripMove(e, key, to) {
     case 'arc':
       if (key === 'c') return { ...e, cx: to.x, cy: to.y };
       return { ...e, [key]: normAngle(Math.atan2(to.y - e.cy, to.x - e.cx)) };
-    case 'poly': { const i = +key.slice(1); return { ...e, pts: e.pts.map((p, j) => (j === i ? { ...p, x: to.x, y: to.y } : p)) }; }
+    case 'poly': { if (key[0] === 'm') return polyGrip.move ? polyGrip.move(e, key, to) : e; const i = +key.slice(1); return { ...e, pts: e.pts.map((p, j) => (j === i ? { ...p, x: to.x, y: to.y } : p)) }; }
     case 'ellipse': return { ...e, cx: to.x, cy: to.y };
     case 'spline': return key[0] === 'f' ? splineEditFit(e, +key.slice(1), to) : splineMoveCtrl(e, +key.slice(1), to);
     case 'text': case 'point': case 'insert': case 'xline': case 'ray': return { ...e, x: to.x, y: to.y };
@@ -1505,11 +2029,12 @@ export function stretchEntity(e, inside, dx, dy) {
     case 'circle': case 'ellipse': return inside({ x: e.cx, y: e.cy }) ? txEntity(e, mTranslate(dx, dy)) : null;
     case 'text': case 'point': case 'insert': return inside({ x: e.x, y: e.y }) ? txEntity(e, mTranslate(dx, dy)) : null;
     case 'mleader': {
+      if (Array.isArray(e.more) && e.more.length) return leaderStretchMore(e, inside, mv);   // ORS.15: several leader lines
       const hit = e.pts.map((p) => inside(p));
       return hit.some(Boolean) ? { ...e, pts: e.pts.map((p, i) => (hit[i] ? mv(p) : p)) } : null;
     }
     case 'dim': {
-      const keys = ['p1', 'p2', 'c', 'loc'].filter((k) => e[k] && inside(e[k]));
+      const keys = ['p1', 'p2', 'c', 'loc', 'tp'].filter((k) => e[k] && inside(e[k]));   // tp: text put by hand (dimtext-grip.js)
       if (!keys.length) return null;
       const out = { ...e };
       delete out.block;   // drawn again from its new points
@@ -1973,7 +2498,7 @@ export function explodeEntity(e, blocks) {
       const blk = blocks?.get(e.block);
       if (!blk) return null;
       // its visible attributes become plain text with their values
-      parts = [...blk.entities, ...attrTexts(e, blk).map((t) => { const c = { ...t }; delete c.tag; delete c.invisible; return c; })];
+      parts = [...(blk.bp ? bpParts(blk, e.bp) : blk.entities), ...attrTexts(e, blk).map((t) => { const c = { ...t }; delete c.tag; delete c.invisible; return c; })];
       m = insertMatrix(e, blk);
     } else parts = dimParts(e, blocks);
     return parts.map((c) => {
@@ -1985,4 +2510,49 @@ export function explodeEntity(e, blocks) {
     });
   }
   return null;
+}
+
+const loopArea2 = (l) => { let a = 0; for (let i = 0, n = l.length; i < n; i += 2) { const j = (i + 2) % n; a += l[i] * l[j + 1] - l[j] * l[i + 1]; } return a; };
+function loopInside(l, x, y) {
+  let c = false;
+  for (let i = 0, j = l.length - 2; i < l.length; j = i, i += 2) if ((l[i + 1] > y) !== (l[j + 1] > y) && x < (l[j] - l[i]) * (y - l[i + 1]) / (l[j + 1] - l[i + 1]) + l[i]) c = !c;
+  return c;
+}
+/**
+ * A fill's loops (flat x,y arrays) turned so that the non-zero rule fills what the even-odd rule fills for this one object:
+ * outer loops counter-clockwise, a loop inside one other clockwise, and so on by depth. Fills of several objects can then share
+ * one path filled non-zero: where two objects overlap the area stays filled (even-odd cancelled it: SOLIDs that overlap to make
+ * one arrow showed holes and seams), while each hatch keeps its own holes.
+ * (Contributed by Jordanalexz, PR getcadcraft/cadcraft#14.)
+ */
+export function nonzeroLoops(loops) {
+  const ls = loops.filter((l) => l.length >= 6);
+  if (ls.length < 2) return ls.map((l) => (loopArea2(l) < 0 ? reverseLoop(l) : l));
+  const box = ls.map((l) => { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for (let i = 0; i < l.length; i += 2) { a = Math.min(a, l[i]); b = Math.min(b, l[i + 1]); c = Math.max(c, l[i]); d = Math.max(d, l[i + 1]); } return [a, b, c, d]; });
+  return ls.map((l, i) => {
+    const x = l[0], y = l[1];
+    let depth = 0;
+    for (let j = 0; j < ls.length; j++) if (j !== i && x >= box[j][0] && x <= box[j][2] && y >= box[j][1] && y <= box[j][3] && loopInside(ls[j], x, y)) depth++;
+    const ccw = loopArea2(l) > 0;
+    return ccw === (depth % 2 === 0) ? l : reverseLoop(l);
+  });
+}
+function reverseLoop(l) { const r = new Array(l.length); for (let i = 0, n = l.length; i < n; i += 2) { r[n - 2 - i] = l[i]; r[n - 1 - i] = l[i + 1]; } return r; }
+
+/**
+ * The outline of a SOLID / TRACE from its four corners as the file lists them ([x, y] each; the 4th may be missing). The
+ * format draws them 1, 2, 4, 3; some files hold them in outline order (1, 2, 3, 4) instead, and AutoCAD shows those as the
+ * quadrilateral too: a site plan's escape-route dashes and arrows (945 of 1,816 solids) came out as bow ties. So the order
+ * that does not cross itself is taken, 1, 2, 4, 3 when both don't.
+ */
+export function solidOutline(p) {
+  const [a, b, c, d] = p;
+  if (!c || !d || (d[0] === c[0] && d[1] === c[1])) return [a, b, c || d].filter(Boolean);
+  const std = [a, b, d, c];
+  const crosses = (q) => segX(q[0], q[1], q[2], q[3]) || segX(q[1], q[2], q[3], q[0]);
+  return crosses(std) && !crosses([a, b, c, d]) ? [a, b, c, d] : std;
+}
+function segX(p, q, r, s) {
+  const o = (u, v, w) => Math.sign((v[0] - u[0]) * (w[1] - u[1]) - (v[1] - u[1]) * (w[0] - u[0]));
+  return o(p, q, r) * o(p, q, s) < 0 && o(r, s, p) * o(r, s, q) < 0;
 }

@@ -9,20 +9,54 @@
  *   runsToMtext(runs, base)   runs [{ text } | { para: true } | { stack: 'a/b' }, style { font, b, i, u, k, color: '#rrggbb', rel }] → { s, mt|null }
  *   buildRuns(root, base)     the runs of a box's DOM
  *   fillBox(box, e, base)     put an object's text (its mt parse, else the plain s) into the box
+ *   leadCodes(mt)             the codes in front of a formatted text that set the whole of it (\pxqc; …): runsToMtext's base.lead puts them back
+ *   leadAlign(lead) · dropAlign(lead)   the paragraph alignment those codes set (center / right / left / null), and them without it
  * runsToMtext / buildRuns' pure half run in Node (bin/test-cadcraft.mjs); the rest needs a DOM.
  */
-import { parse } from './mtext.js';
-import { fontName, familyOf, FONT_LIST } from './font.js';
+import { parse, tokenize } from './mtext.js';
+import { fontName, familyOf } from './font.js';
+import { createFontPicker } from './font-picker.js';
 import { aciHex } from './doc.js';
+import { colorButton } from './color-dialog.js';   // FX.843
 
 const escText = (s) => s.replace(/\\/g, '\\\\').replace(/\{/g, '\\{').replace(/\}/g, '\\}');
 const bgr = (hex) => { const n = parseInt(hex.slice(1), 16); return ((n & 255) << 16) | (n & 0xff00) | (n >> 16); };   // #rrggbb → 0xBBGGRR (the \c code)
-const sameStyle = (a, b) => (a.font || null) === (b.font || null) && !!a.b === !!b.b && !!a.i === !!b.i && !!a.u === !!b.u && !!a.k === !!b.k && (a.color || null) === (b.color || null) && (a.rel || 1) === (b.rel || 1);
+// a run's colour: '#rrggbb' (picked in the editor) or { aci } (an index colour the text had, as \C7: kept as it was, not turned into RGB)
+const colorKey = (c) => (c == null ? null : typeof c === 'object' ? 'aci' + c.aci : c);
+const sameStyle = (a, b) => (a.font || null) === (b.font || null) && !!a.b === !!b.b && !!a.i === !!b.i && !!a.u === !!b.u && !!a.k === !!b.k && colorKey(a.color) === colorKey(b.color) && (a.rel || 1) === (b.rel || 1);
+
+// The codes a formatted text opens with that set the whole of it and that the editor has no box for: the paragraph (\pxqc; its
+// alignment, indents, tab stops), the width factor, the tracking, the oblique, the attachment (\A). Kept and written back in front,
+// so an edit does not turn a centred table cell left (a text AutoCAD writes as {\pxqc;\C7;TOTAL …}).
+const LEAD = /^\\[pAWTQ]./;
+export function leadCodes(mt) {
+  if (!mt) return '';
+  let out = '';
+  for (const t of tokenize(String(mt))) {
+    if (t.kind === 'open') continue;
+    if (t.kind !== 'code') break;
+    if (LEAD.test(t.src)) out += t.src;
+  }
+  return out;
+}
+/** The paragraph alignment the lead codes set: 'center', 'right', 'left' or null. */
+export function leadAlign(lead) {
+  let a = null;
+  for (const m of String(lead || '').matchAll(/\\p([^;]*);/g)) { const q = /(?:^|,|x)q([lcrjd])/.exec(m[1]); if (q) a = q[1] === 'c' ? 'center' : q[1] === 'r' ? 'right' : 'left'; }
+  return a;
+}
+/** The lead codes without their paragraph alignment (the person chose another in the editor). */
+export function dropAlign(lead) {
+  return String(lead || '').replace(/\\p([^;]*);/g, (m, v) => {
+    const x = v[0] === 'x', parts = v.replace(/^x/, '').split(',').filter((p) => p && !/^q[lcrjd]$/.test(p));
+    return parts.length ? '\\p' + (x ? 'x' : '') + parts.join(',') + ';' : '';
+  });
+}
 
 /** Runs → the MTEXT string and the plain text. mt is null when nothing in it is formatted (the object stays plain text). */
 export function runsToMtext(runs, base = {}) {
   const baseFont = fontName(base.font);
-  let s = '', mt = '', rich = false;
+  let s = '', mt = base.lead || '', rich = !!base.lead;
   const merged = [];
   for (const r of runs) {   // neighbours in one style are one run
     const last = merged[merged.length - 1];
@@ -34,13 +68,14 @@ export function runsToMtext(runs, base = {}) {
     const font = fontName(st.font);
     const codes = [];
     if (font !== baseFont || st.b || st.i) codes.push('\\f' + (font || baseFont || 'Arial') + '|b' + (st.b ? 1 : 0) + '|i' + (st.i ? 1 : 0) + ';');
-    if (st.color) codes.push('\\c' + bgr(st.color) + ';');
+    if (st.color) codes.push(typeof st.color === 'object' ? '\\C' + st.color.aci + ';' : '\\c' + bgr(st.color) + ';');
     if (st.rel && Math.abs(st.rel - 1) > 0.005) codes.push('\\H' + (+st.rel.toFixed(3)) + 'x;');
     if (st.u) codes.push('\\L');
     if (st.k) codes.push('\\K');
     if (r.stack !== undefined) { const [n, d] = String(r.stack).split('/'); s += n + '/' + d; mt += (codes.length ? '{' + codes.join('') : '') + '\\S' + n + '/' + d + ';' + (codes.length ? '}' : ''); rich = true; continue; }
-    s += r.text;
+    s += r.text.replace(/\t/g, ' ');   // the plain text reads a tab as a blank, as mtext.js does; the mt keeps the tab (the layout moves to the next tab stop)
     const body = r.text.split('\n').map(escText).join('\\P');
+    if (r.text.includes('\t')) rich = true;   // a tab is formatting: without the mt the columns it lines up would be lost
     if (codes.length) { mt += '{' + codes.join('') + body + '}'; rich = true; } else mt += body;
   }
   return { s, mt: rich ? mt : null };
@@ -58,7 +93,10 @@ export function buildRuns(box, base = {}, view = globalThis.getComputedStyle) {
     let u = false, k = false;
     for (let n = el; n && n !== box.parentNode; n = n.parentNode) { if (n.nodeType !== 1) continue; const d = view(n).textDecorationLine || ''; if (/underline/.test(d)) u = true; if (/line-through/.test(d)) k = true; if (n === box) break; }
     const fam = (cs.fontFamily.split(',')[0] || '').replace(/["']/g, '').trim();
-    return { font: fam && fam !== rootFont ? fam : base.font || null, b: parseInt(cs.fontWeight, 10) >= 600 || cs.fontWeight === 'bold', i: cs.fontStyle === 'italic', u, k, color: cs.color !== rootColor ? rgbHex(cs.color) : null, rel: (parseFloat(cs.fontSize) || basePx) / basePx };
+    // an index colour the text had (fillBox's data-aci) while it still shows as it did: kept as that index; a colour picked since is RGB
+    const tag = typeof el.closest === 'function' ? el.closest('[data-aci]') : null;
+    const aci = tag && box.contains(tag) && tag.style.color === (tag.dataset.col || '') && view(tag).color === cs.color ? { aci: +tag.dataset.aci } : null;
+    return { font: fam && fam !== rootFont ? fam : base.font || null, b: parseInt(cs.fontWeight, 10) >= 600 || cs.fontWeight === 'bold', i: cs.fontStyle === 'italic', u, k, color: aci || (cs.color !== rootColor ? rgbHex(cs.color) : null), rel: (parseFloat(cs.fontSize) || basePx) / basePx };
   };
   const para = () => runs.push({ para: true });
   const walk = (n, first) => {
@@ -94,7 +132,7 @@ export function fillBox(box, e, doc = document) {
     const sp = doc.createElement('span');
     if (g.stack) { sp.dataset.stack = g.stack.num + '/' + g.stack.den; sp.contentEditable = 'false'; sp.textContent = g.text; }
     else {
-      const lines = g.text.split('\n');
+      const lines = (g.tab ? '\t' : g.text).split('\n');   // a tab stays a tab (mtext.js gives it as a blank marked tab), so an edit keeps the columns it lines up
       lines.forEach((ln, i) => { if (i) sp.append(doc.createElement('br')); if (ln) sp.append(doc.createTextNode(ln)); });
     }
     if (st.font) sp.style.fontFamily = familyOf(st.font);
@@ -103,7 +141,7 @@ export function fillBox(box, e, doc = document) {
     const dec = [st.u ? 'underline' : '', st.k ? 'line-through' : ''].filter(Boolean).join(' ');
     if (dec) sp.style.textDecoration = dec;
     if (st.color?.rgb) sp.style.color = st.color.rgb;
-    else if (st.color?.aci) { const h = aciHex(st.color.aci); if (h && h !== 'ink') sp.style.color = h; }
+    else if (st.color?.aci !== undefined) { const h = st.color.aci > 0 ? aciHex(st.color.aci) : null; if (h && h !== 'ink') sp.style.color = h; sp.dataset.aci = String(st.color.aci); sp.dataset.col = sp.style.color; }   // \C7 (ink), \C0 (ByBlock) …: kept as the index
     if (st.h) sp.style.fontSize = ((st.h.rel ?? (st.h.abs / hAbs)) * 100).toFixed(1) + '%';
     box.append(sp);
   }
@@ -116,14 +154,18 @@ export function fillBox(box, e, doc = document) {
 export function formatBar({ box, base, t, el, ha, onAlign, onChange, sizeUnits }) {
   const run = (cmd, v) => { box.focus(); document.execCommand('styleWithCSS', false, true); document.execCommand(cmd, false, v); onChange(); sync(); };
   const tog = (key, label, title, cmd, cls) => { const b = el('button', { type: 'button', className: 'cc-te-fmt ' + (cls || ''), title, 'aria-label': title, 'aria-pressed': 'false', dataset: { teFmt: key } }, label); b.addEventListener('mousedown', (e) => e.preventDefault()); b.addEventListener('click', () => run(cmd)); return b; };
-  const fonts = [[base || '', t('tedit.font.default')], ...FONT_LIST.map(([n]) => [n, n])];
-  const fontSel = el('select', { className: 'cc-select cc-te-font', title: t('tedit.font'), 'aria-label': t('tedit.font'), dataset: { teFont: '' } }, ...fonts.map(([v, l]) => el('option', { value: v, style: v ? 'font-family:' + familyOf(v) : '' }, l)));
-  fontSel.addEventListener('change', () => { run('fontName', fontSel.value || (base ? base : 'Helvetica')); });
+  const fontPick = createFontPicker({ el, t, value: base || '', builtinValue: base || '', label: t('tedit.font'), hook: 'teFont', builtinLabel: t('tedit.font.default'), onPick: (v) => { run('fontName', v || (base ? base : 'Helvetica')); } });
+  const fontSel = fontPick.root;
+  fontSel.classList.add('cc-te-font');
   const size = el('input', { type: 'text', inputMode: 'decimal', className: 'cc-input cc-te-size', title: t('tedit.size.title'), 'aria-label': t('tedit.size'), dataset: { teSize: '' } });
   size.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); box.focus(); } });   // leaving the box fires its one 'change' (FX.94: a hand-fired one as well applied the size twice)
   size.addEventListener('change', () => { const v = parseFloat(String(size.value).replace(',', '.')); if (v > 0) sizeUnits(v, box.ownerDocument.getSelection()); sync(); });
-  const color = el('input', { type: 'color', className: 'cc-te-color', title: t('tedit.color'), 'aria-label': t('tedit.color'), value: '#ff0000', dataset: { teColor: '' } });
-  color.addEventListener('input', () => run('foreColor', color.value));
+  // FX.843: our own color dialog (a text run holds a true color); the selection is kept across it and put back for the command
+  const color = colorButton({ value: '#ff0000', asHex: true, label: t('tedit.color'), className: 'cc-te-color', dataset: { teColor: '' } });
+  let kept = null;
+  color.addEventListener('mousedown', (e) => e.preventDefault());
+  color.addEventListener('click', () => { const sel = box.ownerDocument.getSelection(); kept = sel && sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null; }, true);
+  color.addEventListener('input', () => { if (kept) { const sel = box.ownerDocument.getSelection(); sel.removeAllRanges(); sel.addRange(kept); } run('foreColor', color.value); });
   const sym = (ch, title) => { const b = el('button', { type: 'button', className: 'cc-te-fmt', title, 'aria-label': title, dataset: { teSym: ch } }, ch); b.addEventListener('mousedown', (e) => e.preventDefault()); b.addEventListener('click', () => { box.focus(); document.execCommand('insertText', false, ch); onChange(); }); return b; };
   const al = (k, label, title) => { const b = el('button', { type: 'button', className: 'cc-te-fmt', title, 'aria-label': title, 'aria-pressed': String(k === ha), dataset: { teAlign: k } }, label); b.addEventListener('mousedown', (e) => e.preventDefault()); b.addEventListener('click', () => { onAlign(k); for (const x of bar.querySelectorAll('[data-te-align]')) x.setAttribute('aria-pressed', String(x === b)); }); return b; };
   const bar = el('div', { className: 'cc-te-fbar', role: 'toolbar', 'aria-label': t('tedit.format') },

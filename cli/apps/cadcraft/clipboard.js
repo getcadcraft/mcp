@@ -27,8 +27,10 @@
 
 import { txEntity, mTranslate, entityBounds, validBounds, emptyBounds, growPt, prims, normAngle, TAU } from './geom.js';
 import { planCopy, applyCopy } from './blockcopy.js';
+import { cleanBp } from './blockparams.js';
 import { t } from './i18n.js';
 import { clipConstraints, readClipConstraints, pasteConstraints } from './gcons.js';
+import { APP as FLOOR_APP, withFloor } from './floors.js';
 
 export const CLIP_KEY = 'cadcraft.clipboard';
 export const CLIP_FORMAT = 'cadcraft-clipboard';
@@ -91,6 +93,7 @@ export function makeClip(doc, ids, { base = null } = {}) {
     for (const r of refsOf(b.entities)) visit(r, depth + 1);
     const out = { name: b.name, base: { x: b.base?.x || 0, y: b.base?.y || 0 }, entities: b.entities.map(plain) };
     if (b.attdefs?.length) out.attdefs = b.attdefs.map((d) => JSON.parse(JSON.stringify(d)));
+    if (b.bp && !b.dyn && !b.xref) out.bp = JSON.parse(JSON.stringify(b.bp));   // 0.12 PB.1 review P2: a parametric block keeps its parameters in another drawing
     blocks.push(out);
   };
   for (const r of refsOf(ents)) visit(r, 0);
@@ -287,6 +290,10 @@ export function readClip(input) {
           return c;
         });
       }
+      if (b.bp !== undefined && b.bp !== null) {   // 0.12 PB.1 review P2: checked as any field, then cleaned like a file's (blockparams.js cleanBp never throws)
+        const bp = cleanBp(C.value(b.bp, 1, t('clip.where.block', { name: b.name })));
+        if (bp) out.bp = bp;
+      }
       return out;
     });
     // no block may contain itself, however deep
@@ -377,6 +384,9 @@ export function clipExtents(clip) {
 /** The point the copy hangs from while it follows the cursor. */
 export function basePoint(clip, mode = 'lower-left') {
   if (clip.base) return { x: clip.base.x, y: clip.base.y };
+  // FX.765: one TEXT or MTEXT hangs on the pointer by its insertion point (its extents reach below it with more lines)
+  const only = clip.entities.length === 1 ? clip.entities[0] : null;
+  if (only && only.type === 'text' && Number.isFinite(only.x) && Number.isFinite(only.y)) return { x: only.x, y: only.y };
   const b = clipExtents(clip);
   if (!b) return { x: 0, y: 0 };
   return mode === 'center' ? { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 } : { x: b.minX, y: b.minY };
@@ -425,7 +435,11 @@ export function pasteClip(doc, clip, dx = 0, dy = 0) {
   const moved = Math.abs(dx) > 0 || Math.abs(dy) > 0;
   const ids = [];
   for (const e0 of clip.entities) {
-    const e = e0.block && r.renamed.has(e0.block) ? { ...e0, block: r.renamed.get(e0.block) } : { ...e0 };
+    let e = e0.block && r.renamed.has(e0.block) ? { ...e0, block: r.renamed.get(e0.block) } : { ...e0 };
+    // FX.1076: a paste lands on the floor that is current. The copy's own floor tag is dropped, so the floor hook (floors.js stampFloor)
+    // puts the new objects on the active floor (the first floor needs no tag), whichever floor they were copied from, and a drawing
+    // without floors does not carry a tag that would name one if floors were turned on later.
+    if (e.xd && e.xd[FLOOR_APP]) e = withFloor(e, null);
     const t = moved ? txEntity(e, m) : JSON.parse(JSON.stringify(e));
     delete t.id;
     ids.push(doc.add(t).id);

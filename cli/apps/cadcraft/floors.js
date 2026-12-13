@@ -11,9 +11,10 @@
  * In the model pane: the active floor draws as usual; other floors that are on draw faded and can be snapped to but not edited;
  * floors that are off are gone. A viewport shows one floor (its `flr`) or, with none, every floor that is on, unfaded.
  *
- *   APP · cleanFloors(v) · floorsOf(doc) · floorIdOf(e) · floorOf(doc, e) (resolved id) · withFloor(e, id)
+ *   APP · DEFAULT_NAMES · floorLabel(f, t) (display name) · cleanFloors(v) · floorsOf(doc) · floorIdOf(e) · floorOf(doc, e) (resolved id) · withFloor(e, id)
  *   shownByFloor(doc, e) · editableOnFloor(doc, e) · floorView(doc, frozen) (walk.js)
- *   enableFloors · addFloor · renameFloor · setFloorOn · setActiveFloor · setFloorElev · moveFloor · deleteFloor · copyToFloor · setFloorOf
+ *   enableFloors · addFloor · renameFloor · setFloorOn · setActiveFloor · setFloorElev · moveFloor · moveFloorTo · deleteFloor
+ *   floorState · setFloorState (0.12 PLAN2D.8: on = the floor you draw on, pass = faded and snappable, off) · copyToFloor · setFloorOf
  *   floorsToLayers(doc) · stampFloor (Doc.editHooks) · installFloorHook(Doc)
  */
 export const APP = 'CADCRAFT_FLOOR';
@@ -92,7 +93,15 @@ const nextId = (F) => { let n = 1; const ids = new Set(F.list.map((f) => f.id));
 const copyF = (F) => ({ list: F.list.map((f) => ({ ...f })), active: F.active });
 
 /** The first step: a table with this first floor; everything drawn so far is on it. */
-export function enableFloors(doc, names = ['Ground floor', 'First floor'], label = 'FLOORS') {
+/** The stored default names, by id. The saved file keeps them as written; a person sees them through floorLabel() in their language. */
+export const DEFAULT_NAMES = { f1: 'Ground floor', f2: 'First floor' };   // i18n-ignore: stored default names; floorLabel() reads plan2d.floors.ground / .first for display
+/** What to show for a floor: its stored name, except an untouched default name, which is shown in the page's language. `t` is the page's t(). */
+export function floorLabel(f, t) {
+  if (!f) return '';
+  if (typeof t === 'function' && DEFAULT_NAMES[f.id] === f.name) return t(f.id === 'f1' ? 'plan2d.floors.ground' : 'plan2d.floors.first');
+  return f.name;
+}
+export function enableFloors(doc, names = [DEFAULT_NAMES.f1, DEFAULT_NAMES.f2], label = 'FLOORS') {
   if (floorsOf(doc)) return floorsOf(doc);
   const list = names.map((name, i) => ({ id: 'f' + (i + 1), name, elev: 0, on: true }));
   put(doc, label, { list, active: list[0].id });
@@ -102,7 +111,7 @@ export function addFloor(doc, name, label = 'FLOORS') {
   const clean = String(name ?? '').replace(CTRL, '').trim().slice(0, 64);
   if (!clean) return null;
   const F = floorsOf(doc);
-  if (!F) { enableFloors(doc, ['Ground floor', clean], label); const G = floorsOf(doc); setActiveFloor(doc, G.list[1].id, label); return G.list[1]; }
+  if (!F) { enableFloors(doc, [DEFAULT_NAMES.f1, clean], label); const G = floorsOf(doc); setActiveFloor(doc, G.list[1].id, label); return G.list[1]; }
   if (F.list.length >= MAX) return null;
   const next = copyF(F), f = { id: nextId(F), name: clean, elev: 0, on: true };
   next.list.push(f); next.active = f.id;
@@ -126,20 +135,53 @@ const patch = (doc, id, p, label) => {
 export const renameFloor = (doc, id, name, label = 'FLOORS') => { const n = String(name ?? '').replace(CTRL, '').trim().slice(0, 64); return n ? patch(doc, id, { name: n }, label) : false; };
 export const setFloorOn = (doc, id, on, label = 'FLOORS') => patch(doc, id, { on: !!on }, label);
 export const setFloorElev = (doc, id, elev, label = 'FLOORS') => (Number.isFinite(elev) ? patch(doc, id, { elev }, label) : false);
-export function moveFloor(doc, id, by, label = 'FLOORS') {
+/** Put a floor at a place in the order (0.12 PLAN2D.8: the Floors panel's drag). `to` = the index it ends at. */
+export function moveFloorTo(doc, id, to, label = 'FLOORS') {
   const F = floorsOf(doc);
   if (!F) return false;
-  const i = F.list.findIndex((f) => f.id === id), j = i + by;
-  if (i < 0 || j < 0 || j >= F.list.length) return false;
+  const i = F.list.findIndex((f) => f.id === id), j = Math.max(0, Math.min(F.list.length - 1, Math.trunc(to)));
+  if (i < 0 || !Number.isFinite(j) || i === j) return false;
   // the first floor is what untagged objects belong to: name them first so they stay where they are
   const next = copyF(F);
   doc.change(label, () => {
     if (i === 0 || j === 0) for (const e of [...doc.model.values()]) if (!floorIdOf(e) && e.type !== 'viewport') doc.update(e.id, withFloor(e, F.list[0].id), doc.model);
-    [next.list[i], next.list[j]] = [next.list[j], next.list[i]];
+    const [f] = next.list.splice(i, 1);
+    next.list.splice(j, 0, f);
     doc.setMeta({ floors: next });
   });
   return true;
 }
+export function moveFloor(doc, id, by, label = 'FLOORS') {
+  const F = floorsOf(doc);
+  const i = F ? F.list.findIndex((f) => f.id === id) : -1;
+  return i < 0 ? false : moveFloorTo(doc, id, i + by, label);
+}
+
+/**
+ * The three states of a floor in the panel (0.12 PLAN2D.8): 'on' = the floor you draw on (the active one: it draws in full and takes
+ * edits), 'pass' = pass-through (it draws faded and can be snapped to, but not changed), 'off' = gone. What the eye and the radio did
+ * before maps onto these without a change to any file: the radio is on, an open eye is pass-through, a shut eye is off.
+ */
+export const FLOOR_STATES = ['on', 'pass', 'off'];
+export function floorState(doc, id) {
+  const F = floorsOf(doc), f = F?.list.find((x) => x.id === id);
+  return !f ? null : F.active === id ? 'on' : f.on === false ? 'off' : 'pass';
+}
+/** Set a floor's state. The active floor cannot be passed through or turned off (another floor is turned on first). → true when something changed. */
+export function setFloorState(doc, id, state, label = 'FLOORS') {
+  const F = floorsOf(doc), cur = floorState(doc, id);
+  if (!F || !cur || !FLOOR_STATES.includes(state) || cur === state) return false;
+  if (state === 'on') {
+    const next = copyF(F);
+    next.list.find((f) => f.id === id).on = true;
+    next.active = id;
+    put(doc, label, next);
+    return true;
+  }
+  if (cur === 'on') return false;
+  return patch(doc, id, { on: state === 'pass' }, label);
+}
+
 /** Delete a floor: its objects go to the first floor left. The last floor deleted turns floors off. */
 export function deleteFloor(doc, id, label = 'FLOORS') {
   const F = floorsOf(doc);

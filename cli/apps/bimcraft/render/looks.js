@@ -6,7 +6,7 @@
  *
  *   DEFAULTS, MODES, MINUTES, QUALITY, SIZES, SKIES, LOOKS, LOOK_KEYS
  *   cleanSettings(obj) → settings      (untrusted: a file or localStorage; unknown keys dropped, values clamped)
- *   lookFor(key, settings, fallbackColor, ownLook) → {color, rough, metal, glass, look}   (ownLook: the file's own, e.g. IFC glass)
+ *   lookFor(key, settings, fallbackColor, ownLook) → {color, rough, metal, glass, look, dispersion?: {abbe}, ior?}   (ownLook: the file's own, e.g. IFC glass)
  *   sizeFor(settings, viewW, viewH) → {w, h}   (≤ MAX_SIDE on each side, view aspect kept for view sizes)
  *   halton(i, base)                    the low-discrepancy sequence every pass jitters by (same model → same image)
  *   farPlane(proj, far) → proj         a projection with its far plane pushed out (perspective or parallel)
@@ -15,10 +15,13 @@
  *   sunDisc(dir, i, degrees) → dir     a direction inside the sun's small cone for pass i (soft shadow edges)
  *   colorKey(c) → '#rrggbb' | null     a colour as the looks table keys it
  *   NIGHT, LIGHT_SCALE, SHADOW_LAMPS, lampCandela(L), lampAt(L, i)   lamps and the night (RC.11 (d))
+ *   SCENES, SCENE_KEYS, applyScene(key, settings, {lat}) → settings, sceneOf(settings) → key | '', nightSun(lat),
+ *   viewHints(scene, aspect) → {section, inside}, defaultScene(hints) → key      scene presets (0.10 BK.12): one click, no settings to learn
  */
 import { cleanMix, MAX_PRESETS } from './pt-mix.js';
 import { cleanPost, POST_DEFAULTS } from './pt-post.js';
 import { cleanEngineId } from './engines.js';
+import { cleanKeep } from './keep-copy.js';   // 0.14 MW.362
 
 export const MAX_SIDE = 4096;
 
@@ -39,6 +42,7 @@ export const SKIES = {
   clear: { zenith: '#2f6cb3', horizon: '#c4d6e8', ground: '#8f8a80', sun: 3.2, sky: 1.6, env: 0.45, tint: '#fff4e5', skyTint: '#dfeaff' },
   overcast: { zenith: '#b9c0c8', horizon: '#dfe2e5', ground: '#8a8781', sun: 0.35, sky: 3.0, env: 0.8, tint: '#f4f2ee', skyTint: '#eef0f3' },
   dusk: { zenith: '#3d4f78', horizon: '#e9b48a', ground: '#5d5650', sun: 2.2, sky: 0.9, env: 0.35, tint: '#ffb877', skyTint: '#b9c4e6' },
+  sunset: { zenith: '#4f6aa8', horizon: '#f4a259', ground: '#5f564d', sun: 2.6, sky: 0.8, env: 0.4, tint: '#ff9a4a', skyTint: '#c9b3dc' },   // 0.14 MW.390: the light by name "Sunset" (a warmer, brighter sky than dusk)
   white: { zenith: '#ffffff', horizon: '#ffffff', ground: '#f2f2f2', sun: 2.6, sky: 2.0, env: 0.7, tint: '#fffaf2', skyTint: '#f4f7ff', plain: true },
   // 0.7 RN.3, the path tracer on the graphics card: Preetham's physical sky (turbidity) and a picture (HDRI). The fast render and
   // the WebGL engine show these as the clear sky.
@@ -82,6 +86,30 @@ export const LOOKS = {
 };
 export const LOOK_KEYS = Object.keys(LOOKS);
 
+/**
+ * Dispersion on a look that lets light through (MW.521): how much the colours of light bend apart. The Abbe number V_d is the
+ * published optical-data measure (higher = less colour); index = n_d at 587.6 nm. Values (handbook data): soda-lime window glass
+ * n 1.52, V 59 (Schott/ISO 7884 range 57–60); lead crystal n 1.55, V 36 (flint glass range 30–40); diamond n 2.417, V 55
+ * (Peter 1923; Zaitsev 2001). 'own' takes the person's Abbe number, 10–100, with the look's own index.
+ * A dispersive look is a solid (not a thin sheet): a thin sheet bends the light back out again and shows no colour.
+ */
+export const DISPERSION = Object.freeze({
+  glass: Object.freeze({ abbe: 59, ior: 1.52 }),
+  crystal: Object.freeze({ abbe: 36, ior: 1.55 }),
+  diamond: Object.freeze({ abbe: 55, ior: 2.417 }),
+});
+export const DISP_KEYS = ['none', ...Object.keys(DISPERSION), 'own'];
+export const ABBE_MIN = 10, ABBE_MAX = 100;
+/** A dispersion value ('glass' | 'crystal' | 'diamond' | 'own:NN') → {kind, abbe, ior | null} | null. */
+export function parseDispersion(v) {
+  if (typeof v !== 'string') return null;
+  if (DISPERSION[v]) return { kind: v, abbe: DISPERSION[v].abbe, ior: DISPERSION[v].ior };
+  const m = /^own:(\d{1,3}(?:\.\d+)?)$/.exec(v);
+  if (!m) return null;
+  const a = Number(m[1]);
+  return a >= ABBE_MIN && a <= ABBE_MAX ? { kind: 'own', abbe: a, ior: null } : null;
+}
+
 /** Fast = the raster render (render-core.js); High quality = path traced (render-pt.js, RC.11 (c)), with a time limit. */
 export const MODES = ['fast', 'hq'];
 export const MINUTES = [0, 1, 5, 15, 60];   // 0 = no limit
@@ -93,6 +121,7 @@ export const DEFAULTS = Object.freeze({
   size: 'view2', quality: 'good', sky: 'clear', exposure: 0, edges: false, ground: true,
   sun: null,          // null = the model's own sun (its place, date and time); else {month, day, hour} for this render
   looks: {},          // '#rrggbb' | 'default' → a LOOK_KEYS name
+  disp: {},           // MW.521: '#rrggbb' | 'default' → 'glass' | 'crystal' | 'diamond' | 'own:<Abbe number>' (absent = none); only a look that lets light through
   turbidity: 3,       // 0.7 RN.3: the physical sky's haze, 2 (very clear) … 10 (hazy)
   envRotation: 0,     // the sky picture turned about up, degrees
   envExposure: 0,     // the sky picture's brightness, stops
@@ -197,6 +226,7 @@ export function cleanSettings(obj) {
     ground: o.ground !== false,
     sun: null,
     looks: {},
+    disp: {},
     turbidity: Math.round(num(o.turbidity, 2, 10, DEFAULTS.turbidity) * 2) / 2,
     envRotation: Math.round(num(o.envRotation, -180, 180, 0)),
     envExposure: Math.round(num(o.envExposure, -5, 5, 0) * 2) / 2,
@@ -224,6 +254,7 @@ export function cleanSettings(obj) {
     adaptive: cleanAdaptive(o.adaptive),
     caustics: o.caustics === true,
   };
+  { const k = cleanKeep(o.keepCopy); if (k) s.keepCopy = k; }   // 0.14 MW.362: the kept copy's file, format and when (never restarts by itself)
   if (o.mixPresets && typeof o.mixPresets === 'object' && !Array.isArray(o.mixPresets)) {
     for (const [name, m] of Object.entries(o.mixPresets).slice(0, MAX_PRESETS)) {
       const nm = typeof name === 'string' ? name.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 60) : '';
@@ -251,14 +282,82 @@ export function cleanSettings(obj) {
       if (++n >= 512) break;
     }
   }
+  if (o.disp && typeof o.disp === 'object' && !Array.isArray(o.disp)) {
+    let n = 0;
+    for (const [k, v] of Object.entries(o.disp)) {
+      const key = k === 'default' ? k : colorKey(k), d = parseDispersion(v);
+      if (!key || !d) continue;
+      s.disp[key] = d.kind === 'own' ? 'own:' + Math.round(d.abbe * 10) / 10 : d.kind;
+      if (++n >= 512) break;
+    }
+  }
   return s;
 }
+
+/**
+ * Scene presets (0.10 BK.12): a good picture in one click. A preset is nothing but values of the settings above (the sky, the
+ * brightness, the ground, the edge lines, the quality and this render's sun), so every setting stays editable underneath and no
+ * preset name is stored: sceneOf() says which preset the settings ARE, '' once a person changed one of its values.
+ * Left alone on purpose: the engine and mode, the size, the materials, the camera, the lamps and everything after the render.
+ *   exterior  the clear sky and the model's own sun (the values a fresh dialog always had)
+ *   interior  the overcast sky (even light through every window, no hard sun patches) and half a stop brighter
+ *   section   the white studio, no ground plane, edge lines on (the fast render draws them): a cut model reads as a drawing
+ *   night     the sun down (midnight on the winter solstice of the site's hemisphere), 1 stop brighter; the lamps light it
+ */
+export const SCENES = Object.freeze({
+  exterior: Object.freeze({ sky: 'clear', exposure: 0, ground: true, edges: false, quality: 'good', sun: null }),
+  interior: Object.freeze({ sky: 'overcast', exposure: 0.5, ground: true, edges: false, quality: 'good', sun: null }),
+  section: Object.freeze({ sky: 'white', exposure: 0, ground: false, edges: true, quality: 'good', sun: null }),
+  night: Object.freeze({ sky: 'clear', exposure: 1, ground: true, edges: false, quality: 'good', sun: 'night' }),
+});
+export const SCENE_KEYS = Object.keys(SCENES);
+/** A date and time with the sun down wherever the polar day does not reach: midnight on the hemisphere's winter solstice. */
+export function nightSun(lat = 0) { return { month: Number(lat) < 0 ? 6 : 12, day: 21, hour: 0 }; }
+const isNightSun = (s) => !!s && s.hour === 0 && s.day === 21 && (s.month === 12 || s.month === 6);
+/** The settings with a preset's values on top (cleaned); an unknown key changes nothing. */
+export function applyScene(key, settings, { lat = 0 } = {}) {
+  const p = Object.prototype.hasOwnProperty.call(SCENES, key) ? SCENES[key] : null;
+  if (!p) return cleanSettings(settings);
+  return cleanSettings({ ...(settings && typeof settings === 'object' ? settings : {}), ...p, sun: p.sun === 'night' ? nightSun(lat) : null });
+}
+/** Which preset these settings are, '' when none (a person's own settings, or a preset with a value changed). */
+export function sceneOf(settings) {
+  const s = cleanSettings(settings);
+  for (const k of SCENE_KEYS) {
+    const p = SCENES[k];
+    if (s.sky === p.sky && s.exposure === p.exposure && s.ground === p.ground && s.edges === p.edges && s.quality === p.quality && (p.sun === 'night' ? isNightSun(s.sun) : s.sun === null)) return k;
+  }
+  return '';
+}
+/**
+ * What the view is, read from the scene an adapter hands the renderer: `section` = a section cut is on; `inside` = a perspective
+ * camera stands inside the model's box (a parallel view has no standing point). A camera hovering inside the box of an L-shaped
+ * building but outside its walls counts as inside: the box is all this knows.
+ */
+export function viewHints(scene, aspect = 1.5) {
+  const out = { section: false, inside: false };
+  if (!scene || typeof scene !== 'object') return out;
+  out.section = Array.isArray(scene.clip) && scene.clip.length > 0;
+  try {
+    const c = scene.camera ? scene.camera(aspect) : null, b = scene.bounds;
+    if (c && b && c.proj && c.proj[15] === 0) {
+      const e = [c.world[12], c.world[13], c.world[14]];
+      out.inside = [0, 1, 2].every((i) => e[i] >= b.min[i] && e[i] <= b.max[i]);
+    }
+  } catch { /* a scene without a camera: outside */ }
+  return out;
+}
+/** The preset for a view with no settings yet: a cut model → section, a camera inside → interior, else exterior. */
+export function defaultScene({ section = false, inside = false } = {}) { return section ? 'section' : inside ? 'interior' : 'exterior'; }
 
 /** The material for a colour: its chosen look (settings.looks), else its own (the adapter's), else matte. `key` is '#rrggbb' or 'default'. */
 export function lookFor(key, settings, fallbackColor = '#e6e3dc', ownLook = null) {
   const look = (settings && settings.looks && settings.looks[key]) || (LOOKS[ownLook] ? ownLook : 'matte');
   const L = LOOKS[look] || LOOKS.matte;
-  return { color: colorKey(key) || colorKey(fallbackColor) || '#e6e3dc', rough: L.rough, metal: L.metal, glass: L.glass, look };
+  const out = { color: colorKey(key) || colorKey(fallbackColor) || '#e6e3dc', rough: L.rough, metal: L.metal, glass: L.glass, look };
+  const d = L.glass > 0 && settings && settings.disp ? parseDispersion(settings.disp[key]) : null;
+  if (d) { out.dispersion = { abbe: d.abbe }; if (d.ior) out.ior = d.ior; }   // MW.521: ior only when the preset sets it
+  return out;
 }
 
 export function sizeFor(settings, viewW, viewH) {

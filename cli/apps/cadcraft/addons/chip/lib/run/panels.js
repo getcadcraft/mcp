@@ -14,6 +14,7 @@ import { runStage, planStage, readStage, stilFrom } from './flow.js';
 import { makePackage, resultOf } from './runner.js';
 import { lastRun, repeatable, hashFiles, writeProject, toolsFor, recordRun } from './project.js';
 import { readVcd, isFst } from './vcd.js';
+import { readFst, fstToVcd } from './fst.js';
 import { mountWaves } from './wave-view.js';
 import { mountLayout } from './layout-view.js';
 import { probeSteps, parseVersion, TOOLS } from './tools.js';
@@ -39,6 +40,7 @@ function summaryBlock(d, t, stage, res) {
     line('chip.sum.cells', { n: s.stat.cells, top: s.stat.top || '' });
     if (s.stat.area !== null && s.stat.area !== undefined) line('chip.sum.area', { area: s.stat.area });
     if (s.timing?.delayPs !== null && s.timing?.delayPs !== undefined) line('chip.sum.delay', { ps: s.timing.delayPs });
+    if (s.sta && (s.sta.worst !== null || s.sta.wns !== null)) line('chip.sum.sta', { worst: s.sta.worst ?? s.sta.wns, tns: s.sta.tns ?? 0 });   // OpenSTA after synthesis
     const types = Object.entries(s.stat.modules?.[s.stat.top]?.types || {});
     if (types.length) box.append(h(d, 'div', { class: 'chip-muted' }, types.map(([k, v]) => k + ' ' + v).join(' · ')));
   }
@@ -63,7 +65,7 @@ function flowPanel(el, ctx) {
     const where = ctx.runner ? t('chip.flow.studio') : t('chip.flow.web');
     box.append(h(d, 'p', { class: 'chip-note', 'data-chip-where': ctx.runner ? 'studio' : 'web' }, where));
     const tools = h(d, 'div', { class: 'chip-row' });
-    const probe = h(d, 'button', { type: 'button', class: 'chip-btn', textContent: t('chip.flow.probe'), disabled: !ctx.runner, 'data-chip-probe': '1' });
+    const probe = h(d, 'button', { type: 'button', class: 'chip-btn btn-line btn-xs-cc', textContent: t('chip.flow.probe'), disabled: !ctx.runner, 'data-chip-probe': '1' });
     probe.addEventListener('click', async () => {
       ctx.busy(true);
       try {
@@ -81,23 +83,23 @@ function flowPanel(el, ctx) {
       const on = h(d, 'input', { type: 'checkbox', checked: st.enabled });
       on.setAttribute('aria-label', t('chip.flow.use', { stage: t('chip.stage.' + st.kind) }));
       on.addEventListener('change', () => { st.enabled = on.checked; ctx.project.save(p); draw(); });
-      const tool = h(d, 'select', { class: 'chip-input' });
+      const tool = h(d, 'select', { class: 'chip-input field-cc' });
       tool.setAttribute('aria-label', t('chip.flow.tool'));
       for (const x of toolsFor(st.kind)) tool.append(h(d, 'option', { value: x, textContent: t('chip.tool.' + x), selected: x === st.tool }));
       tool.addEventListener('change', () => { st.tool = tool.value; ctx.project.save(p); });
       head.append(on, h(d, 'strong', {}, t('chip.stage.' + st.kind)), tool);
       card.append(head);
       if (st.enabled) {
-        const opts = h(d, 'textarea', { class: 'chip-input chip-opts', rows: 3, spellcheck: false, value: JSON.stringify(st.options || {}, null, 1) });
+        const opts = h(d, 'textarea', { class: 'chip-input field-cc chip-opts', rows: 3, spellcheck: false, value: JSON.stringify(st.options || {}, null, 1) });
         opts.setAttribute('aria-label', t('chip.flow.options'));
         opts.addEventListener('change', () => { try { st.options = JSON.parse(opts.value || '{}'); opts.classList.remove('is-bad'); ctx.project.save(p); } catch { opts.classList.add('is-bad'); } });
         card.append(h(d, 'details', {}, h(d, 'summary', {}, t('chip.flow.options')), h(d, 'p', { class: 'chip-muted' }, t('chip.opts.' + st.kind)), opts));
         const files = Object.fromEntries(await Promise.all(names.map(async (n) => [n, await ctx.files.readBytes(n)])));
         const plan = planStage(p, st, files);
         const acts = h(d, 'div', { class: 'chip-row' });
-        const run = h(d, 'button', { type: 'button', class: 'chip-btn is-primary', textContent: t('chip.flow.run'), disabled: !ctx.runner || plan.problems.length > 0, 'data-chip-run': st.id });
-        const save = h(d, 'button', { type: 'button', class: 'chip-btn', textContent: t('chip.flow.package'), disabled: plan.problems.length > 0, 'data-chip-package': st.id });
-        const open = h(d, 'button', { type: 'button', class: 'chip-btn', textContent: t('chip.flow.open'), 'data-chip-open': st.id });
+        const run = h(d, 'button', { type: 'button', class: 'chip-btn is-primary btn-plot btn-xs-cc', textContent: t('chip.flow.run'), disabled: !ctx.runner || plan.problems.length > 0, 'data-chip-run': st.id });
+        const save = h(d, 'button', { type: 'button', class: 'chip-btn btn-line btn-xs-cc', textContent: t('chip.flow.package'), disabled: plan.problems.length > 0, 'data-chip-package': st.id });
+        const open = h(d, 'button', { type: 'button', class: 'chip-btn btn-line btn-xs-cc', textContent: t('chip.flow.open'), 'data-chip-open': st.id });
         acts.append(run, save, open);
         card.append(acts);
         for (const pr of plan.problems) card.append(h(d, 'div', { class: 'chip-warn' }, pr));
@@ -163,7 +165,7 @@ function flowPanel(el, ctx) {
       }
       box.append(card);
     }
-    const exp = h(d, 'button', { type: 'button', class: 'chip-btn', textContent: t('chip.flow.saveproject') });
+    const exp = h(d, 'button', { type: 'button', class: 'chip-btn btn-line btn-xs-cc', textContent: t('chip.flow.saveproject') });
     exp.addEventListener('click', () => ctx.download('chip-project.json', writeProject(ctx.project.get()), 'application/json'));
     box.append(h(d, 'div', { class: 'chip-row' }, exp));
     if (my === gen) el.replaceChildren(...box.childNodes);
@@ -176,7 +178,7 @@ function flowPanel(el, ctx) {
 function wavesPanel(el, ctx) {
   const d = el.ownerDocument, t = ctx.t;
   const top = h(d, 'div', { class: 'chip-row' });
-  const pick = h(d, 'select', { class: 'chip-input', 'data-chip-vcd': '1' });
+  const pick = h(d, 'select', { class: 'chip-input field-cc', 'data-chip-vcd': '1' });
   pick.setAttribute('aria-label', t('chip.wave.file'));
   const note = h(d, 'div', { class: 'chip-muted' });
   const host = h(d, 'div');
@@ -197,7 +199,13 @@ function wavesPanel(el, ctx) {
   pick.addEventListener('change', async () => {
     const n = pick.value; if (!n) return;
     const b = await ctx.files.readBytes(n);
-    if (/\.fst$/i.test(n) || isFst(b)) { note.textContent = t('chip.wave.fst'); return; }
+    if (/\.fst$/i.test(n) || isFst(b)) {   // our FST reader (fst.js), then the one VCD reader
+      const f = readFst(b);
+      if (!f.vars.length) { note.textContent = t('chip.wave.fst', { why: f.problems[0] || '' }); return; }
+      showText(fstToVcd(f), n);
+      if (f.problems.length) note.textContent += ' ' + t('chip.wave.fstPart', { why: f.problems[0] });
+      return;
+    }
     showText(dec.decode(b), n);
   });
   refill();
@@ -209,7 +217,7 @@ function wavesPanel(el, ctx) {
 function layoutPanel(el, ctx) {
   const d = el.ownerDocument, t = ctx.t;
   const top = h(d, 'div', { class: 'chip-row' });
-  const pick = h(d, 'select', { class: 'chip-input', 'data-chip-def': '1' });
+  const pick = h(d, 'select', { class: 'chip-input field-cc', 'data-chip-def': '1' });
   pick.setAttribute('aria-label', t('chip.layout.file'));
   const note = h(d, 'div', { class: 'chip-muted' });
   const host = h(d, 'div');

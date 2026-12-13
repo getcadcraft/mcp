@@ -28,6 +28,7 @@
  */
 import { IfcPlacer, undoJournal } from './ifc-place.js';
 import { ids, val, inv4, mul4, deleteLine } from './ifc-util.js';
+import { PIN_PSET, isPinned, pinGuard } from './pin-core.js';
 
 const D2R = Math.PI / 180;
 const isH = (v) => v && typeof v === 'object' && v.type === 5 && typeof v.value === 'number';
@@ -39,6 +40,21 @@ const GUID_CLASSES = ['IFCANNOTATION', 'IFCBUILDINGSTOREY', 'IFCBUILDING', 'IFCW
   'IFCCOLUMN', 'IFCGRID', 'IFCRAMP', 'IFCRAMPFLIGHT', 'IFCSITE',   // 0.6 (bim-draw): columns, grids, ramps, the site
   'IFCELEMENTASSEMBLY'];   // 0.6 DF.29: pipe and duct runs (mep-model.js)
 export const round = (v, d = 6) => { const r = Math.round(v * 10 ** d) / 10 ** d; return Object.is(r, -0) ? 0 : r; };
+
+/** One change made of several writer runs (a routed network is one run per pipe) is all or nothing: when `fn` throws, every run
+ *  that had already finished inside it is taken back too, newest first, so nothing unrecorded stays in the model or the saved file. */
+export function atomic(api, fn) {
+  const outer = api.ccTxn, done = [];
+  api.ccTxn = done;
+  try {
+    const r = fn();
+    outer?.push(...done);
+    return r;
+  } catch (e) {
+    for (const t of done.reverse()) undoJournal(api, t.mid, t.journal);
+    throw e;
+  } finally { api.ccTxn = outer; }
+}
 
 export class ModelWriter extends IfcPlacer {
   constructor(W, api, mid) {
@@ -53,10 +69,11 @@ export class ModelWriter extends IfcPlacer {
     try {
       const r = fn(this) || {};
       const journal = this.journal; this.journal = null;
+      this.api.ccTxn?.push({ mid: this.mid, journal });   // MEP.3: atomic() takes it back if a later step of the same change throws
       return { ...r, journal };
     } catch (e) {
       if (this.journal) { const j = this.journal; this.journal = null; undoJournal(this.api, this.mid, j); }
-      this._guids = null; this._defs = null;
+      this._guids = null; this._anyGuids = null; this._defs = null;
       throw e;
     }
   }
@@ -73,6 +90,19 @@ export class ModelWriter extends IfcPlacer {
       }
     }
     return this._guids.get(guid) ?? null;
+  }
+  /** Any product by its GlobalId (byGuid knows only the classes the tools make; Pin works on every product, other programs' too). */
+  productByGuid(guid) {
+    if (!guid) return null;
+    const known = this.byGuid(guid);
+    if (known !== null && known !== undefined) return known;
+    if (!this._anyGuids) {
+      this._anyGuids = new Map();
+      let list = [];
+      try { list = ids(this.api, this.mid, 'IFCPRODUCT', true); } catch (e) { list = []; }
+      for (const id of list) { const g = this.guidOf(id); if (g) this._anyGuids.set(g, id); }
+    }
+    return this._anyGuids.get(guid) ?? null;
   }
   guidOf(id) { const l = this.api.GetLine(this.mid, id, false); return l ? val(l.GlobalId) : null; }
   /** Remember a line made here (make() of an IfcRoot with a known GlobalId). */
@@ -358,6 +388,8 @@ export class ModelWriter extends IfcPlacer {
   dropProduct(list) {
     const api = this.api, mid = this.mid;
     const gone = new Set(Array.isArray(list) ? list : [list]);
+    for (const id of [...gone]) { const lg = this.readPset(id, 'CadCraft_OpeningShape')?.Lintel; const beam = lg ? this.productByGuid(lg) : null; if (beam) gone.add(beam); }   // MW.266: a wall opening takes its lintel with it
+    for (const id of gone) if (this.defNamed(id, PIN_PSET) && isPinned(this, id)) pinGuard(this, id);   // 0.12.2 FX.716: a pinned element is never deleted (pin.js)
     const own = [];
     for (const id of gone) for (const d of this.defs(id)) own.push(d.def);
     for (const rid of ids(api, mid, 'IFCRELATIONSHIP', true)) {
@@ -379,6 +411,7 @@ export class ModelWriter extends IfcPlacer {
         const m = l.RelatingMaterial?.value;
         deleteLine(api, mid, rid);
         if (m) { const ml = api.GetLine(mid, m, false); if (/USAGE$/i.test(ml?.constructor?.name || '')) { this.touch(m); deleteLine(api, mid, m); } }
+        if (l.ConnectionGeometry?.value && l.RelatingSpace) this.dropTree(l.ConnectionGeometry.value);   // 0.12 #1987: a space boundary's face goes with it
       } else if (changed) { this.touch(rid); this.write(line); }
     }
     for (const def of own) this.dropTree(def);
@@ -391,7 +424,7 @@ export class ModelWriter extends IfcPlacer {
       if (shape) this.dropTree(shape);
       if (lp) { const pl = api.GetLine(mid, lp, false); this.touch(lp); deleteLine(api, mid, lp); if (pl?.RelativePlacement?.value) this.dropTree(pl.RelativePlacement.value); }
     }
-    this._defs = null; this._guids = null;
+    this._defs = null; this._guids = null; this._anyGuids = null;
   }
 }
 

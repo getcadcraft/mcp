@@ -20,13 +20,18 @@
  */
 import { describe as describeEntity } from './commands.js';
 import { prims, primLength, entityArea, entityBounds } from './geom.js';
+import { clearanceBetween, clearancePairs, cloudFrame } from './clearance.js';   // MW.351
+import { revcloud } from './geom.js';
+import { revcloudArc } from './revcloud-scale.js';
 import { extentsOf, layoutSheet, modelSheet, displayList, toPdf, drawPreview } from './plot.js';
 import { findTable, styleNameFor } from './plotstyle.js';
 import { scaleLabel, scaleList, paperByKey, PAPERS } from './sheets.js';
 import { unitsOf, LUNITS } from './units.js';
+import { RULES_SCHEMA, checkDrawing } from './standards-rules.js';   // MW.240: shared with CHECKSTANDARDS
 import { drawDiagramFrom } from './diagram.js';
+import { SYMBOL_SETS } from './addon-registry.js';   // 0.14 SZ.7: which add-on a symbol prefix belongs to
 import { readScan, sniffScan } from './raster/index.js';   // 0.8 EG.36
-import { sketchFromPhoto } from './photosketch.js';
+import { sketchFromPhoto } from './photosketch/photosketch.js';
 import { planDimensions, applyDimensions, SIDES as DIM_SIDES } from './autodim.js';   // 0.8 EG.20
 import { processTools } from './process/tools.js';   // 0.8 Track CH (process-link_PART_3)
 import { createJobs } from './process/optimise.js';
@@ -41,6 +46,9 @@ import { cleanSketch, applySketch } from './sketch.js';   // 0.8 EG.55
 import { suggestionsFor, applySuggestion } from './autocomplete.js';   // 0.8 EG.54   // 0.8 SU.883
 import { getHost, toolResult, ToolError, stackRollback, peekUndo } from "./host.js";
 import { t } from './i18n.js';
+import { Doc } from './doc.js';   // MW.423: the scratch document a verified save reads back into
+import { verifySaved, sha256Hex, bytesOf, planMarks, drawTags, snapshotSpace, diffSince, boxFromRegion, renderBox } from './agent-pictures.js';
+import { affineMul as mul } from './geom-vec.js';   // shared helpers (0.11 PERF.74)
 
 export const OBJECT_TYPES = ['line', 'circle', 'arc', 'poly', 'ellipse', 'text', 'point', 'insert', 'hatch', 'dim', 'viewport', 'mleader', 'spline', 'face3d', 'image', 'wipeout'];
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 1e9) / 1e9 : v);
@@ -201,59 +209,10 @@ export function objectInFull(doc, id) {
   return null;
 }
 
-// ---------------------------------------------------------------- standards check (AGENTS-SPEC §5.3)
+// ---------------------------------------------------------------- standards check (AGENTS-SPEC §5.3): the engine is standards-rules.js
 
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
-export const RULES_SCHEMA = { type: 'object', properties: {
-  layers: obj({ allowed: { type: 'array', items: { type: 'string', maxLength: 255 }, maxItems: 500 }, required: { type: 'array', items: { type: 'string', maxLength: 255 }, maxItems: 500 }, noObjectsOn: { type: 'array', items: { type: 'string', maxLength: 255 }, maxItems: 50 } }),
-  objects: obj({ colorByLayer: { type: 'boolean' }, linetypeByLayer: { type: 'boolean' }, lineweightByLayer: { type: 'boolean' }, textHeights: { type: 'array', items: { type: 'number' }, maxItems: 50 }, textStyles: { type: 'array', items: { type: 'string', maxLength: 255 }, maxItems: 50 } }),
-  blocks: obj({ noUnused: { type: 'boolean' } }),
-  units: obj({ lunits: { type: 'integer', minimum: 1, maximum: 5 }, insunits: { type: 'string', maxLength: 40 } }),
-}, additionalProperties: false };
-
-export function checkDrawing(doc, rules = {}) {
-  const findings = [];
-  const add = (rule, severity, message, ids = []) => findings.push({ rule, severity, message, ids: ids.slice(0, 200), count: ids.length });
-  const matcher = (list) => (list || []).map((p) => { const m = /^\/(.*)\/([i]*)$/.exec(String(p)); return m ? (n) => new RegExp(m[1], m[2]).test(n) : (n) => n.toLowerCase() === String(p).toLowerCase(); });
-  const all = [...doc.model.values(), ...(doc.layouts || []).flatMap((l) => [...l.entities.values()])];
-  const L = rules.layers || {};
-  if (L.allowed) {
-    const ok = matcher(L.allowed.concat(['0']));
-    for (const l of doc.layers.values()) if (!ok.some((f) => f(l.name))) add('layers.allowed', 'error', 'Layer "' + l.name + '" is not in the allowed list.', all.filter((e) => e.layer === l.name).map((e) => e.id));
-  }
-  for (const r of L.required || []) if (![...doc.layers.keys()].some((n) => n.toLowerCase() === String(r).toLowerCase())) add('layers.required', 'error', 'Layer "' + r + '" is missing.');
-  for (const r of L.noObjectsOn || []) {
-    const ids = all.filter((e) => String(e.layer).toLowerCase() === String(r).toLowerCase()).map((e) => e.id);
-    if (ids.length) add('layers.noObjectsOn', 'error', ids.length + ' object' + (ids.length === 1 ? ' is' : 's are') + ' on layer "' + r + '".', ids);
-  }
-  const O = rules.objects || {};
-  if (O.colorByLayer) { const ids = all.filter((e) => e.color !== null && e.color !== undefined && e.type !== 'viewport').map((e) => e.id); if (ids.length) add('objects.colorByLayer', 'error', ids.length + ' object(s) have their own colour instead of ByLayer.', ids); }
-  if (O.linetypeByLayer) { const ids = all.filter((e) => e.lt && !/^bylayer$/i.test(e.lt)).map((e) => e.id); if (ids.length) add('objects.linetypeByLayer', 'error', ids.length + ' object(s) have their own linetype.', ids); }
-  if (O.lineweightByLayer) { const ids = all.filter((e) => e.lw !== undefined && e.lw !== null && e.lw !== -1).map((e) => e.id); if (ids.length) add('objects.lineweightByLayer', 'error', ids.length + ' object(s) have their own lineweight.', ids); }
-  if (O.textHeights) {
-    const okH = O.textHeights.map(Number);
-    const ids = all.filter((e) => (e.type === 'text' || e.type === 'mleader') && Number.isFinite(e.h) && !okH.some((h) => Math.abs(h - e.h) <= 1e-6 * Math.max(1, h))).map((e) => e.id);
-    if (ids.length) add('objects.textHeights', 'error', ids.length + ' text(s) use a height not in ' + okH.join(', ') + '.', ids);
-  }
-  if (O.textStyles) {
-    const okS = matcher(O.textStyles);
-    const ids = all.filter((e) => e.type === 'text' && e.style && !okS.some((f) => f(e.style))).map((e) => e.id);
-    if (ids.length) add('objects.textStyles', 'error', ids.length + ' text(s) use a style not in the list.', ids);
-  }
-  if (rules.blocks?.noUnused) {
-    const used = new Set();
-    const walk = (ents) => { for (const e of ents) if (typeof e.block === 'string') used.add(e.block); };   // references, and the blocks dimensions draw from
-    walk(all);
-    for (const bk of doc.blocks.values()) walk(bk.entities || []);
-    for (const bk of doc.blocks.values()) if (!/^[*_]/.test(bk.name) && !used.has(bk.name)) add('blocks.noUnused', 'warning', 'Block "' + bk.name + '" is defined but not used.');
-  }
-  if (rules.units) {
-    const u = unitsOf(doc.meta);
-    if (rules.units.lunits !== undefined && +rules.units.lunits !== u.lunits) add('units.lunits', 'error', 'The length format is ' + LUNITS[u.lunits] + ', not ' + (LUNITS[+rules.units.lunits] || rules.units.lunits) + '.');
-    if (rules.units.insunits !== undefined && String(rules.units.insunits).toLowerCase() !== String(doc.meta.units || 'unitless').toLowerCase()) add('units.insunits', 'error', 'The drawing units are ' + (doc.meta.units || 'unitless') + ', not ' + rules.units.insunits + '.');
-  }
-  return { ok: !findings.some((f) => f.severity === 'error'), findings };
-}
+export { RULES_SCHEMA, checkDrawing };
 
 // ---------------------------------------------------------------- the command line
 
@@ -558,7 +517,6 @@ export function svgContext() {
   let st = { m: [1, 0, 0, 1, 0, 0], fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, globalAlpha: 1, font: '10px sans-serif', textAlign: 'left', groups: 0 };
   const stack = [];
   let path = [], clips = 0;
-  const mul = (a, b) => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]];
   const P = (x, y) => { const m = st.m; return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]; };
   const scaleOf = () => Math.sqrt(Math.abs(st.m[0] * st.m[3] - st.m[1] * st.m[2]));
   const d = () => path.map((p) => p.map((v, i) => (i ? f(v) : v)).join(' ')).join('');
@@ -664,6 +622,14 @@ export function installAgents(app) {
     cad.pickPictures = async ({ multiple = false } = {}) => { const out = []; for (let f = await next(); f; f = multiple ? await next() : null) out.push(f); return out; };
     try { return await fn(); } finally { Object.assign(cad, keep); }
   };
+  /** No openFiles: a file dialog would wait for the person, with the call (and a preview) hanging until they answer or
+   *  the bridge gives up. Each dialog says what to give instead and answers "no file", so the command ends. */
+  const noPickers = async (fn) => {
+    const keep = { pickDrawing: cad.pickDrawing, pickText: cad.pickText, pickPictures: cad.pickPictures };
+    const none = (multiple) => { cad.print('This command opens a file dialog: give the file in openFiles.'); return multiple ? [] : null; };
+    cad.pickDrawing = async () => none(false); cad.pickText = async () => none(false); cad.pickPictures = async ({ multiple = false } = {}) => none(true);
+    try { return await fn(); } finally { Object.assign(cad, keep); }
+  };
 
   C.configure({
     title: 'CadCraft',
@@ -694,7 +660,7 @@ export function installAgents(app) {
     } });
   T({ name: 'drawing_describe', group: 'read', untrusted: true, title: 'Describe the drawing', description: 'Units and length format, extents, the layer table (state and object counts), blocks and their uses, objects by type, sheets with their viewports, views.',
     run: async () => describeDrawing(doc, { report: app.report ? app.report() : null }) });
-  T({ name: 'objects_list', group: 'read', untrusted: true, title: 'List objects', description: 'Objects of the drawing, filtered and paged: id, type, layer, colour, geometry (drawing units), length/area where it has one, and a one-line description.',
+  T({ name: 'objects_list', group: 'read', untrusted: true, title: 'List objects', description: 'Objects of the drawing, filtered and paged: id, type, layer, color, geometry (drawing units), length/area where it has one, and a one-line description.',
     inputSchema: obj({ type: { description: 'Only objects of this type.', type: 'string', enum: OBJECT_TYPES }, layer: { description: 'Only objects on this layer (exact name).', type: 'string', maxLength: 255 }, block: { description: 'Only inserts of this block (exact name).', type: 'string', maxLength: 255 }, text: { description: 'Only text objects containing this text (case-insensitive).', type: 'string', maxLength: 200 }, within: { ...box, description: 'Only objects inside this box, in drawing units: minX, minY, maxX, maxY.' }, space: { description: '\'model\' (default) or the name of a layout.', type: 'string', maxLength: 255 }, offset: { description: 'How many results to skip, for paging (default 0).', type: 'integer', minimum: 0, default: 0 }, limit: { description: 'Most results to return in one call (use offset for the next page).', type: 'integer', minimum: 1, maximum: 1000, default: 100 }, countOnly: { type: 'boolean', default: false, description: 'Only the total, by type and by layer (no objects).' } }),
     run: async (a) => listObjects(doc, a) });
   T({ name: 'object_get', group: 'read', untrusted: true, title: 'Get one object', description: 'One object in full (every field; a reference with its block definition).',
@@ -705,6 +671,10 @@ export function installAgents(app) {
     run: async (a) => { if (!(a.keys?.length || a.ids?.length)) throw new Error('Give keys or ids.'); return { elements: elementStates(doc, a) }; } });
   T({ name: 'drawing_check', group: 'read', title: 'Check against standards', description: 'Check the drawing against layer and drafting rules (layers.allowed / required / noObjectsOn, objects.colorByLayer / linetypeByLayer / lineweightByLayer / textHeights / textStyles, blocks.noUnused, units).',
     inputSchema: obj({ rules: { ...RULES_SCHEMA, description: 'The rules to check: layers (allowed, required, noObjectsOn), objects (colorByLayer, linetypeByLayer, lineweightByLayer, textHeights, textStyles), blocks (noUnused), units (lunits, insunits).' } }, ['rules']), run: async (a) => checkDrawing(doc, a.rules) });
+  T({ name: 'review_findings', group: 'read', title: 'Read the review findings', description: 'The findings of the last change review kept with the drawing (rule, weight, place, accepted or not) and the name of the file it was run against. Findings can only be accepted by the person.',
+    inputSchema: obj({}), run: async () => (cad.review ? cad.review.current() : { findings: [] }) });
+  T({ name: 'review_run', group: 'edit', title: 'Run the change review', description: 'Run the review rules on the compare that is open (Compare with a file, then this) for the open space, keep the findings with the drawing and return them. Needs an open compare.',
+    inputSchema: obj({}), run: async () => { if (!cad.review?.hasCompare()) return { ok: false, error: 'no_compare' }; await cad.review.run(); return { ok: true, ...cad.review.current() }; } });
   T({ name: 'selection_get', group: 'read', title: 'Get the selection', description: 'The objects the person has selected now (ids and one-line descriptions, up to 1000).',
     run: async () => { const ids = [...cad.selection].filter((id) => doc.get(id)); return { count: ids.length, objects: ids.slice(0, 1000).map((id) => ({ id, type: doc.get(id).type, layer: doc.get(id).layer, description: plainObject(doc, doc.get(id)).description })) }; } });
   T({ name: 'view_describe', group: 'read', title: 'Describe the view', description: 'What is on screen: the space or sheet, the visible area in drawing units, the zoom, split-screen panes, and which layers are visible.',
@@ -713,22 +683,70 @@ export function installAgents(app) {
       return { space: doc.layout ? doc.layout.name : 'model', visible: r ? { minX: num(r.minX), minY: num(r.minY), maxX: num(r.maxX), maxY: num(r.maxY) } : null, zoom: view ? num(view.zoom) : null,
         panes: view && view.paneState ? (view.paneState() || null) : null, layersShown: [...doc.layers.values()].filter((l) => l.on !== false && !l.frozen).map((l) => l.name) };
     } });
-  T({ name: 'view_screenshot', group: 'read', title: 'Picture of the view', description: 'A PNG of the drawing as it is on screen (up to 1600 px on the long side).',
-    inputSchema: obj({ maxSize: { description: 'Longest side of the picture in pixels (200 to 1600; default 1200).', type: 'integer', minimum: 200, maximum: 1600, default: 1200 } }),
+  // MW.423: view_mark keeps the state of the space shown under a token; view_screenshot since:<token> draws what changed since
+  const marks = new Map(); let markSeq = 0;
+  const spaceNow = () => (doc.layout ? doc.layout.entities : doc.model);
+  T({ name: 'view_mark', group: 'read', title: 'Remember the drawing\'s state', description: 'Returns a mark (a short name like m1) for the drawing\'s state now (the space shown). Later, view_screenshot with since: <mark> draws unchanged objects in gray and added or changed ones in color, and lists the added, changed and removed ids. Marks live until the window closes (the last 20 are kept).',
+    inputSchema: obj({}),
+    run: async () => {
+      const token = 'm' + (++markSeq);
+      marks.set(token, { space: doc.layout ? doc.layout.name : 'model', snap: snapshotSpace(spaceNow().values(), elementState), objects: spaceNow().size });
+      if (marks.size > 20) marks.delete(marks.keys().next().value);
+      return { mark: token, space: doc.layout ? doc.layout.name : 'model', objects: spaceNow().size };
+    } });
+  T({ name: 'view_screenshot', group: 'read', untrusted: true, title: 'Picture of the view', description: 'A PNG of the drawing as it is on screen (up to 1600 px on the long side). Optional: marks (true, or a list of object ids) puts a numbered tag on each object in view and lists number → id, type, layer; region [x1, y1, x2, y2] (drawing units) draws that window large without moving the view; since (the mark view_mark returned) draws unchanged objects in gray, added and changed ones in color, and lists added, changed and removed ids. Without these the picture is the view as before.',
+    inputSchema: obj({ maxSize: { description: 'Longest side of the picture in pixels (200 to 1600; default 1200).', type: 'integer', minimum: 200, maximum: 1600, default: 1200 },
+      marks: { description: 'true: number every object in view (tags that would overlap are left out and counted); or a list of object ids to tag only those.', anyOf: [{ type: 'boolean' }, { type: 'array', maxItems: 500, items: { type: 'integer', minimum: 1 } }] },
+      region: { description: 'A window in drawing units (the model, or the sheet shown): [x1, y1, x2, y2]. It is drawn to a picture of its own at maxSize; the view stays where it is.', type: 'array', minItems: 4, maxItems: 4, items: { type: 'number' } },
+      since: { description: 'The mark from view_mark: show what changed since it was taken (the picture is of the view, or of region).', type: 'string', maxLength: 40 } }),
     run: async (a) => {
       const cs = (app.canvases || []).filter(Boolean);
       if (!cs.length || typeof document === 'undefined') throw new Error('No view to take a picture of.');
-      const w0 = cs[0].width, h0 = cs[0].height, k = Math.min(1, a.maxSize / Math.max(w0, h0));
+      const space = spaceNow(), spaceName = doc.layout ? doc.layout.name : 'model';
+      let since = null;
+      if (a.since !== undefined) {
+        since = marks.get(a.since);
+        if (!since) throw new ToolError('not_found', 'There is no remembered state "' + a.since + '". Call view_mark first and use the mark it returns.', { next: ['Call view_mark.'] });
+        if (since.space !== spaceName) throw new ToolError('invalid_argument', 'That state was taken on "' + since.space + '", and "' + spaceName + '" is shown now.', { next: ['Show the same space, or call view_mark again.'] });
+      }
       const out = document.createElement('canvas');
-      out.width = Math.max(1, Math.round(w0 * k)); out.height = Math.max(1, Math.round(h0 * k));
-      const g = out.getContext('2d');
-      g.fillStyle = getComputedStyle(cs[0]).backgroundColor || '#fff';
-      g.fillRect(0, 0, out.width, out.height);
-      for (const c of cs) g.drawImage(c, 0, 0, out.width, out.height);
+      let project = null, k = 1, info = {};
+      if (!a.region && !since) {
+        const w0 = cs[0].width, h0 = cs[0].height; k = Math.min(1, a.maxSize / Math.max(w0, h0));
+        out.width = Math.max(1, Math.round(w0 * k)); out.height = Math.max(1, Math.round(h0 * k));
+        const g = out.getContext('2d');
+        g.fillStyle = getComputedStyle(cs[0]).backgroundColor || '#fff';
+        g.fillRect(0, 0, out.width, out.height);
+        for (const c of cs) g.drawImage(c, 0, 0, out.width, out.height);
+        if (a.marks && view?.toScreen) { const sx = out.width / (view.w || out.width); project = (x, y) => { const s = view.toScreen(x, y); return { x: s.x * sx, y: s.y * sx }; }; }
+      } else {
+        let box;
+        if (a.region) { const r = boxFromRegion(a.region, a.maxSize); box = r.box; k = r.k; out.width = r.width; out.height = r.height; }
+        else {   // since only: the window the person sees, as a picture of its own
+          const vr = view.viewRect(), m = boxFromRegion([vr.cx - vr.w / 2, vr.cy - vr.h / 2, vr.cx + vr.w / 2, vr.cy + vr.h / 2], a.maxSize);
+          box = m.box; k = m.k; out.width = m.width; out.height = m.height;
+        }
+        const g = out.getContext('2d');
+        const d = since ? diffSince(since.snap, space.values(), elementState) : null;
+        const hot = d ? new Set([...d.added, ...d.changed]) : null;
+        renderBox(g, doc, space.values(), { box, k, tint: hot ? (e) => (hot.has(e.id) ? 'color' : 'gray') : null });
+        project = (x, y) => ({ x: (x - box.minX) * k, y: (box.maxY - y) * k });
+        info = { region: [box.minX, box.minY, box.maxX, box.maxY].map(num) };
+        if (d) info.since = { mark: a.since, added: d.added.slice(0, 2000), changed: d.changed.slice(0, 2000), removed: d.removed.slice(0, 2000), counts: { added: d.added.length, changed: d.changed.length, removed: d.removed.length } };
+      }
+      if (a.marks && project) {
+        const plan = planMarks(space.values(), { blocks: doc.blocks, project, w: out.width, h: out.height, only: Array.isArray(a.marks) ? a.marks : null });
+        drawTags(out.getContext('2d'), plan.tags, Math.max(1, out.width / 1000));
+        info.marks = plan.tags.map((q) => ({ n: q.n, id: q.id, type: q.type, layer: q.layer }));
+        info.unmarked = plan.unmarked;
+      }
       const data = out.toDataURL('image/png').replace(/^data:image\/png;base64,/, '');
-      return toolResult([{ type: 'image', data, mimeType: 'image/png' }, { type: 'text', text: 'The ' + (doc.layout ? 'sheet ' + doc.layout.name : 'model') + ' as shown, ' + out.width + ' × ' + out.height + ' px.' }], { width: out.width, height: out.height, space: doc.layout ? doc.layout.name : 'model' });
+      const note = 'The ' + (doc.layout ? 'sheet ' + doc.layout.name : 'model') + (a.region ? ' region' : ' as shown') + ', ' + out.width + ' × ' + out.height + ' px.'
+        + (info.marks ? ' ' + info.marks.length + ' objects numbered' + (info.unmarked ? ', ' + info.unmarked + ' left unmarked' : '') + '.' : '')
+        + (info.since ? ' Since ' + a.since + ': ' + info.since.counts.added + ' added, ' + info.since.counts.changed + ' changed, ' + info.since.counts.removed + ' removed.' : '');
+      return toolResult([{ type: 'image', data, mimeType: 'image/png' }, { type: 'text', text: note }], { width: out.width, height: out.height, space: spaceName, ...info });
     } });
-  T({ name: 'command_run', group: 'edit', rollbackPreview: true, title: 'Run a CadCraft command', description: 'Type at CadCraft\'s command line: one string, or a list where each item answers the next prompt ("" = Enter); items may also be {pick: [x, y]}, {window: [x1, y1, x2, y2], crossing}, {entity: id} or {escape: true}. Example: ["LINE", "0,0", "@100,0", ""]. One string is read as typed at the command line: each line and each space ends an answer, as Space does there (two spaces = an empty answer; a text prompt takes the rest of the line), e.g. "LINE 0,0 @100,0 @0,50 " (the last space ends LINE). A list gives one answer per item instead. A command still waiting at the end is ended with Esc unless keepOpen. The whole call is one undo step labelled "Assistant: …"; the person sees it in the command history.',
+  T({ name: 'command_run', group: 'edit', rollbackPreview: true, title: 'Run a CadCraft command', description: 'Type at CadCraft\'s command line: one string, or a list where each item answers the next prompt ("" = Enter); items may also be {pick: [x, y]}, {window: [x1, y1, x2, y2], crossing}, {entity: id} or {escape: true}. Example: ["LINE", "0,0", "@100,0", ""]. One string is read as typed at the command line: each line and each space ends an answer, as Space does there (two spaces = an empty answer; a text prompt takes the rest of the line), e.g. "LINE 0,0 @100,0 @0,50 " (the last space ends LINE). A list gives one answer per item instead. A command still waiting at the end is ended with Esc unless keepOpen. The whole call is one undo step labeled "Assistant: …"; the person sees it in the command history.',
     inputSchema: obj({ input: { description: 'What to type at the command line: one string (a space ends an answer like Enter), or a list with one answer per prompt ("" is Enter).', ...INPUT_SCHEMA, description: 'What to type at the command line: one string (a space ends an answer like Enter), or a list with one answer per prompt ("" is Enter).' }, select: { description: 'Object ids to select before the command runs (the noun-verb way).', type: 'array', items: { type: 'integer', minimum: 1 }, maxItems: 100000 }, keepOpen: { type: 'boolean', default: false, description: 'Leave a command that still waits after the last answer open (the result says what it waits for); the next command_run with continue: true answers it. Each call is still one undo step.' }, continue: { type: 'boolean', default: false, description: 'Answer the command a keepOpen call left waiting, instead of starting at the command prompt.' },
       openFiles: { type: 'array', items: PATH, minItems: 1, maxItems: 20, description: 'Studio: files that answer the file dialogs the commands open, in order (OPEN, INSERT F, XATTACH, ASBUILT, pictures). Needs read.' },
       saveTo: { ...PATH, description: 'Studio: where a file the commands write goes instead of a save dialog or a download (COUNT\'s CSV, PUBLISH, SAVEAS, DXFOUT); a second file goes beside it under its own name. Needs save for .dwg/.dxf, export for anything else.' },
@@ -736,7 +754,7 @@ export function installAgents(app) {
     run: async (a) => {
       if (a.continue && !(held && engine.busy && engine.running === held)) { held = null; throw new Error('No command is waiting for the assistant: leave one open with keepOpen: true first.'); }
       const go = async () => { const r = await run(a.input, { select: a.select, keepOpen: a.keepOpen, resume: a.continue }); held = r.waiting && r.waiting.open ? r.waiting.command : null; return r; };
-      if (!a.openFiles && !a.saveTo) return trim(await go());
+      if (!a.openFiles && !a.saveTo) return trim(await noPickers(go));
       needFiles();
       if (a.openFiles) needGroup('read', 'Opening files');
       if (a.saveTo) needGroup(fileGroup(a.saveTo), 'Writing ' + a.saveTo.replace(/^.*[\\/]/, ''));
@@ -744,6 +762,7 @@ export function installAgents(app) {
       let written = null, used = null, refused = [];
       if (a.saveTo) { const inner = job; job = async () => { const r = await F.into(a.saveTo, inner, { overwrite: a.overwrite }); written = r.written; refused = r.errors; return r.result; }; }
       if (a.openFiles) { const inner = job; job = async () => { const r = await F.from(a.openFiles, () => withPickers(inner)); used = r.used; return r.result; }; }
+      else { const inner = job; job = () => noPickers(inner); }
       const r = trim(await job());
       return { ...r, ...(written ? { filesWritten: written } : {}), ...(used ? { filesOpened: used } : {}), ...(refused.length ? { filesRefused: refused } : {}) };
     } });
@@ -754,9 +773,9 @@ export function installAgents(app) {
       let text = a.script, name = 'script.lsp';
       if (a.path) { needFiles(); needGroup('read', 'Reading ' + a.path.replace(/^.*[\\/]/, '')); const full = F.resolve(a.path); name = full.replace(/^.*[\\/]/, ''); text = new TextDecoder().decode(await F.read(full)); }
       const lang = a.language || (/\.(lsp|vlx?|fas)$/i.test(name) && a.path ? 'lisp' : 'scr');
-      if (lang === 'scr') return trim(await run(text, { label: 'SCRIPT' }));   // a .scr reads as typed: a space is Enter
+      if (lang === 'scr') return trim(await noPickers(() => run(text, { label: 'SCRIPT' })));   // a .scr reads as typed: a space is Enter
       running = true;
-      try { echo('(load "' + name + '")'); return trim(await runLisp(engine, doc, cad, text, { name, prefix: PREFIX, capture })); } finally { running = false; view?.invalidate?.(true); }
+      try { echo('(load "' + name + '")'); return trim(await noPickers(() => runLisp(engine, doc, cad, text, { name, prefix: PREFIX, capture }))); } finally { running = false; view?.invalidate?.(true); }
     } });
   T({ name: 'block_insert', group: 'edit', rollbackPreview: true, title: 'Insert a block', description: 'Place a block of the drawing at a point with its attribute values in one call (as INSERT does, its questions answered), optionally on a layer; one undo step. A block from another drawing: command_run with ["INSERT", "F", …] and openFiles (Studio).',
     inputSchema: BLOCK_INSERT_SCHEMA,
@@ -766,13 +785,13 @@ export function installAgents(app) {
       cad.chooseBlock = undefined; cad.choose = undefined;
       try { echo('INSERT ' + a.block); return trim(await insertBlock(engine, doc, cad, a, { prefix: PREFIX, capture })); } finally { Object.assign(cad, dialogs); running = false; view?.invalidate?.(true); }
     } });
-  T({ name: 'diagram_from_text', group: 'edit', rollbackPreview: true, title: 'Draw a diagram from text', description: 'Draw a diagram as ordinary, editable objects from text: a Mermaid flowchart or graph (TD, TB, BT, LR, RL; [text], (text), {text}, labels, chains, A & B), a PlantUML component or deployment subset (@startuml … @enduml), D2 basics (a -> b: label), a from-to list (CSV with from, to, label columns) or draw.io XML (<mxfile> / <mxGraphModel>: boxes, containers and connectors keep the positions in the file). Blocks are closed polylines with centred text, connectors are open polylines with solid arrow heads, all on layer "Diagram" (made if missing); layered layout with orthogonal connectors, the diagram\'s top-left corner at (x, y). One undo step labelled "Assistant: Diagram from text". Returns the format read, counts and the ids; lines the reader skips are counted. Subgraphs are drawn as dashed boxes with titles; Mermaid sequenceDiagram and PlantUML participant/message text are drawn as lifelines and messages. A block can be a P&ID or Electrical symbol: Mermaid `A:::pump-cf`, D2 `A.shape: pump-cf`, PlantUML `<<pump-cf>>`, or from_symbol / to_symbol CSV columns. Styles, notes and loop frames are skipped and counted.',
+  T({ name: 'diagram_from_text', group: 'edit', rollbackPreview: true, title: 'Draw a diagram from text', description: 'Draw a diagram as ordinary, editable objects from text: a Mermaid flowchart or graph (TD, TB, BT, LR, RL; [text], (text), {text}, labels, chains, A & B), a PlantUML component or deployment subset (@startuml … @enduml), D2 basics (a -> b: label), a from-to list (CSV with from, to, label columns) or draw.io XML (<mxfile> / <mxGraphModel>: boxes, containers and connectors keep the positions in the file). Blocks are closed polylines with centered text, connectors are open polylines with solid arrow heads, all on layer "Diagram" (made if missing); layered layout with orthogonal connectors, the diagram\'s top-left corner at (x, y). One undo step labeled "Assistant: Diagram from text". Returns the format read, counts and the ids; lines the reader skips are counted. Subgraphs are drawn as dashed boxes with titles; Mermaid sequenceDiagram and PlantUML participant/message text are drawn as lifelines and messages. A block can be a P&ID or Electrical symbol: Mermaid `A:::pump-cf`, D2 `A.shape: pump-cf`, PlantUML `<<pump-cf>>`, or from_symbol / to_symbol CSV columns. Styles, notes and loop frames are skipped and counted.',
     inputSchema: obj({ text: { description: 'The diagram source in the chosen format.', type: 'string', minLength: 1, maxLength: 400000 }, format: { description: 'auto (detect it), mermaid, plantuml, d2, csv or drawio (default auto).', type: 'string', enum: ['auto', 'mermaid', 'plantuml', 'd2', 'csv', 'drawio'], default: 'auto' }, x: { description: 'Where the diagram starts: x in drawing units (default 0).', type: 'number', default: 0 }, y: { description: 'Where the diagram starts: y in drawing units (default 0).', type: 'number', default: 0 }, textHeight: { description: 'Text height in drawing units (default: sized to the diagram).', type: 'number', exclusiveMinimum: 0 }, layer: { description: 'Layer for the new objects.', type: 'string', minLength: 1, maxLength: 255 } }, ['text']),
     run: async (a) => {
       const r = await drawDiagramFrom(doc, a.text, { format: a.format || 'auto', x: a.x || 0, y: a.y || 0, th: a.textHeight, layer: a.layer || 'Diagram', label: PREFIX + 'Diagram from text' });
       if (!r.ok) throw new Error(({ empty: 'There is no text to draw.', big: 'That text is too long for a diagram.', too_many: 'Too many blocks or connectors (the limit is 400 and 1200).', compressed: 'That draw.io file is compressed in a form this tool cannot open here: in draw.io use File > Export as > XML with Compressed unticked.', nothing: 'No blocks were found: check the text is a Mermaid flowchart, PlantUML, D2 or a from-to list.' })[r.error] || r.error);
       view?.invalidate?.(true);
-      return { format: r.format, blocks: r.blocks, connectors: r.connectors, textHeight: r.th, skippedLines: r.skipped, ids: r.ids.slice(0, 2000) };
+      return { format: r.format, blocks: r.blocks, connectors: r.connectors, textHeight: r.th, skippedLines: r.skipped, ids: r.ids.slice(0, 2000), ...(r.needs ? { symbolsNeedAddons: r.needs.map((k) => SYMBOL_SETS[k]?.name || k) } : {}) };
     } });
   // ---- drawing autocomplete (0.8 EG.54): the same suggestions the ghosts show, by rules from the newest objects (no model)
   const sugg = () => suggestionsFor(doc).map((s) => ({ key: s.key, kind: s.kind, score: s.score, objects: s.ghosts.length, bounds: s.box, ...(s.kind === 'repeat' ? { step: s.step, groups: s.groups } : {}) }));
@@ -786,7 +805,7 @@ export function installAgents(app) {
   T({ name: 'autocomplete_list', group: 'read', title: 'List what the drawing suggests', description: 'Lists what drawing autocomplete would offer now, worked out by rules from patterns in the newest objects: repeat (the next copy of studs, columns, a stair\'s riser and tread), stair (the next steps of a polyline stair), close (the missing side of a figure). Returns a key per suggestion for autocomplete_run; empty when there is no pattern.',
     inputSchema: obj({ limit: { type: 'integer', minimum: 1, maximum: 50, default: 10, description: 'Most suggestions to return, best first.' } }),
     run: async (a) => { const all = sugg(); return { total: all.length, returned: Math.min(all.length, a.limit ?? 10), suggestions: all.slice(0, a.limit ?? 10) }; } });
-  T({ name: 'autocomplete_run', group: 'edit', title: 'Draw a suggestion', description: 'Draws one suggestion from autocomplete_list, as Tab does for the ghost: the best one, or the one with the key given. Returns the ids added and changed. One undo step labelled "Assistant: Autocomplete". Use autocomplete_list first to see what it would draw.',
+  T({ name: 'autocomplete_run', group: 'edit', title: 'Draw a suggestion', description: 'Draws one suggestion from autocomplete_list, as Tab does for the ghost: the best one, or the one with the key given. Returns the ids added and changed. One undo step labeled "Assistant: Autocomplete". Use autocomplete_list first to see what it would draw.',
     inputSchema: obj({ key: { type: 'string', maxLength: 4000, description: 'A key from autocomplete_list; leave out for the best suggestion.' } }),
     preview: async (a) => { const s = pickSugg(a); return { kind: s.kind, adds: s.adds, changes: s.updates.map((u) => ({ id: String(u.id), to: u.entity })), undo: PREFIX + 'Autocomplete' }; },
     run: async (a) => {
@@ -794,6 +813,76 @@ export function installAgents(app) {
       const ids = applySuggestion(doc, s, PREFIX + 'Autocomplete');
       view?.invalidate?.(true);
       return { kind: s.kind, added: ids.map(String), changed: s.updates.map((u) => String(u.id)), undo: PREFIX + 'Autocomplete' };
+    } });
+  // ---- clearance (MW.351): the smallest gap between objects or layers, and a cloud round each place that is too close
+  const SET = (what) => obj({ ids: { type: 'array', maxItems: 100000, items: { type: 'integer', minimum: 1 }, description: 'Object ids (objects_list) of ' + what + '.' }, layer: { type: 'string', minLength: 1, maxLength: 255, description: 'Every object on this layer (exact name) of ' + what + '.' }, selection: { type: 'boolean', description: 'true: the objects the person has selected, as ' + what + '.' } });
+  const CLR_IN = { a: { ...SET('the first set'), description: 'The first set: give exactly one of ids, layer, selection.' }, b: { ...SET('the second set'), description: 'The second set (same forms). Leave out to find the pairs inside the first.' },
+    min_gap: { type: 'number', minimum: 0, maximum: 1e12, description: 'Only pairs no farther apart than this, in drawing units. Leave out to get the nearest pairs (or, for two single objects, their one distance).' }, limit: { type: 'integer', minimum: 1, maximum: 2000, default: 200, description: 'Most pairs to return, nearest first.' } };
+  const clrSet = (spec, which) => {
+    if (!spec || typeof spec !== 'object') throw new ToolError('invalid_argument', 'Give ' + which + ': { ids }, { layer } or { selection: true }.', { next: ['Call objects_list for ids or drawing_describe for layers.'] });
+    const given = [spec.ids?.length ? 'ids' : null, spec.layer ? 'layer' : null, spec.selection ? 'selection' : null].filter(Boolean);
+    if (given.length !== 1) throw new ToolError('invalid_argument', which + ' needs exactly one of ids, layer, selection.', { next: ['Give one of them.'] });
+    let list;
+    if (spec.ids?.length) {
+      const bad = spec.ids.filter((id) => !doc.space.has(id));
+      if (bad.length) throw new ToolError('not_found', 'No objects ' + bad.slice(0, 10).join(', ') + ' in the space shown.', { next: ['Call objects_list for ids.'] });
+      list = [...new Set(spec.ids)].map((id) => doc.space.get(id));
+    } else if (spec.layer) {
+      const name = [...doc.layers.keys()].find((n) => n.toLowerCase() === spec.layer.toLowerCase());
+      if (!name) throw new ToolError('not_found', 'No layer called "' + spec.layer + '".', { next: ['Call drawing_describe for the layer names.'] });
+      list = [...doc.space.values()].filter((e) => e.layer === name);
+    } else list = [...cad.selection].map((id) => doc.space.get(id)).filter(Boolean);
+    if (!list.length) throw new ToolError('not_found', which + ' has no objects.', { next: [spec.selection ? 'Select objects first, or give ids or a layer.' : 'Check the ids or the layer with objects_list.'], retry: 'after_change' });
+    const frozen = list.filter((e) => doc.layers.get(e.layer)?.frozen);
+    if (frozen.length) throw new ToolError('conflict', frozen.length + ' of ' + which + ' are on a frozen layer (' + [...new Set(frozen.map((e) => e.layer))].slice(0, 5).join(', ') + '), which the drawing does not show.', { next: ['Thaw the layer (command_run LAYER) or leave those objects out.'], retry: 'after_change' });
+    return list;
+  };
+  const clrUnits = () => { const u = unitsOf(doc.meta); return { insunits: doc.meta.units || 'unitless', lengthFormat: LUNITS[u.lunits] }; };
+  const clrRun = (a) => {
+    const A = clrSet(a.a, 'a'), B = a.b ? clrSet(a.b, 'b') : null;
+    const limit = a.limit ?? 200;
+    if (a.min_gap == null && A.length === 1 && B && B.length === 1 && A[0].id !== B[0].id) {
+      const r = clearanceBetween(A[0], B[0], doc.blocks);
+      if (!r) throw new ToolError('unsupported', 'One of the two objects has no geometry to measure (a point-less or empty object).', { next: ['Call object_get for the objects.'] });
+      return { distance: r.distance, point_a: r.point_a, point_b: r.point_b, touching: r.touching, a: r.a, b: r.b, units: clrUnits(), box_measured: r.box ? [A[0], B[0]].filter((e) => ['text', 'dim', 'mleader', 'insert'].includes(e.type)).map((e) => e.id) : [] };
+    }
+    const r = clearancePairs(A, B, { blocks: doc.blocks, minGap: a.min_gap ?? null, limit });
+    const res = { pairs: r.pairs.map(({ box, ...p }) => p), looked_at: r.looked_at, truncated: r.truncated, box_measured: r.box_measured, units: clrUnits() };
+    if (a.min_gap != null) res.min_gap = a.min_gap;
+    if (r.truncated) res.next = 'More pairs are closer than the limit allows: narrow a or b to one layer, lower min_gap, or raise limit (up to 2000).';
+    return res;
+  };
+  T({ name: 'clearance_check', group: 'read', title: 'Smallest gap between objects', description: 'The distance between objects: for two single objects (a and b, no min_gap) their distance and the two nearest points; otherwise the pairs (a with b, or inside a) no farther apart than min_gap, nearest first, with distance, the two nearest points and touching (crossing or touching objects are 0). Measured on the real geometry: lines, arcs, circles, polylines with bulges, ellipses and splines (as drawn), hatch boundaries and block contents. Text and dimensions are measured by their box; box_measured lists those objects. Distances are in drawing units (units says which). Never changes the drawing; use clearance_mark to mark the pairs.',
+    inputSchema: obj(CLR_IN, ['a']), run: async (a) => clrRun(a) });
+  const markPlan = (a) => {
+    if (a.pairs?.length) {
+      const pairs = a.pairs.map((p) => {
+        const ea = doc.space.get(p.a), eb = doc.space.get(p.b);
+        if (!ea || !eb) throw new ToolError('not_found', 'No object ' + (ea ? p.b : p.a) + ' in the space shown.', { next: ['Call clearance_check again.'] });
+        const r = clearanceBetween(ea, eb, doc.blocks);
+        if (!r) throw new ToolError('unsupported', 'A pair has an object with no geometry to measure.', { next: ['Call clearance_check first.'] });
+        return r;
+      });
+      return pairs;
+    }
+    const r = clrRun(a);
+    return r.pairs || [{ a: r.a, b: r.b, distance: r.distance, point_a: r.point_a, point_b: r.point_b, touching: r.touching }];
+  };
+  T({ name: 'clearance_mark', group: 'edit', title: 'Mark the places too close', description: 'Draws a small revision cloud round each nearest-point pair on layer "Clearance" (made if missing) as one undo step "Assistant: Clearance". Give the same input as clearance_check (a, b, min_gap, limit) to mark its pairs, or pairs (a and b object ids from a clearance_check answer) to mark those. Returns the ids drawn and the pairs.',
+    inputSchema: obj({ ...CLR_IN, a: { ...CLR_IN.a, description: 'The first set (as clearance_check). Not needed when pairs are given.' }, pairs: { type: 'array', maxItems: 2000, items: obj({ a: { type: 'integer', minimum: 1 }, b: { type: 'integer', minimum: 1 } }, ['a', 'b']), description: 'Pairs from clearance_check, by object id; their nearest points are measured again.' } }),
+    preview: async (a) => { const pairs = markPlan(a); return { clouds: pairs.length, layer: 'Clearance', undo: PREFIX + 'Clearance' }; },
+    run: async (a) => {
+      if (!a.a && !a.pairs?.length) throw new ToolError('invalid_argument', 'Give a (and b) or pairs.', { next: ['Call clearance_check first, then pass its pairs.'] });
+      const pairs = markPlan(a);
+      const lay = doc.layers.get('Clearance');
+      if (lay && (lay.frozen || lay.locked)) throw new ToolError('conflict', 'Layer Clearance is ' + (lay.frozen ? 'frozen' : 'locked') + '.', { next: ['Thaw or unlock it (command_run LAYER).'], retry: 'after_change' });
+      const arc = revcloudArc(doc), ids = [];
+      doc.change(PREFIX + 'Clearance', () => {
+        if (!doc.layers.has('Clearance')) doc.addLayer({ name: 'Clearance', color: 1 });
+        for (const p of pairs) ids.push(doc.add({ layer: 'Clearance', ...revcloud(cloudFrame(p.point_a, p.point_b, arc * 1.5), true, arc) }).id);
+      });
+      view?.invalidate?.(true);
+      return { added: ids.map(String), pairs: pairs.length, layer: 'Clearance', undo: PREFIX + 'Clearance' };
     } });
   // ---- auto-dimension (0.8 EG.20): the plan AUTODIM applies (rules, no model)
   const ADIM_IN = obj({ ids: { type: 'array', maxItems: 100000, items: { type: 'integer', minimum: 1 }, description: 'Dimension only these objects (ids from objects_list); leave out for the whole drawing.' }, sides: { type: 'array', items: { type: 'string', enum: DIM_SIDES }, minItems: 1, maxItems: 4, uniqueItems: true, default: ['bottom', 'left'], description: 'Which sides of the drawing get chains and the overall dimension.' }, overall: { type: 'boolean', default: true, description: 'The overall width and height.' }, chain: { type: 'boolean', default: true, description: 'A string of dimensions between the level and plumb edges.' }, openings: { type: 'boolean', default: true, description: 'The width of gaps between collinear wall lines.' }, holes: { type: 'boolean', default: true, description: 'A diameter for each size of circle.' }, grid: { type: 'boolean', default: false, description: 'Spacing between grid lines along the top and right.' }, layer: { type: 'string', minLength: 1, maxLength: 255, default: 'Dimensions', description: 'Layer for the new dimensions (made if missing).' } });
@@ -873,11 +962,11 @@ export function installAgents(app) {
   T({ name: 'redline_apply', group: 'edit', title: 'Put the accepted changes in the drawing', description: 'Draws a revision cloud (layer REV-CLOUD, with the revision letter) round each accepted or done redline change and a revision log table (layer REV-LOG) listing them with their notes. Rejected and open changes add nothing. One undo step "Assistant: Redline to revision". Use preview to see the counts first.',
     inputSchema: obj({ frame: FRAME_IN, revision: { type: 'string', maxLength: 40, description: 'Revision letter; defaults to the package\'s.' } }),
     preview: async (a) => { const p = rlPlan(a); return { clouds: p.clouds, frame: p.frame, undo: PREFIX + 'Redline to revision' }; },
-    run: async (a) => { const p = rlPlan(a); const r = applyRevision(doc, p.S.review, { frame: p.frame, revision: a.revision, by: 'CadCraft', date: new Date().toISOString().slice(0, 10), label: PREFIX + 'Redline to revision' }); view?.invalidate?.(true); return { clouds: r.clouds, log_objects: r.log, added: r.ids.slice(0, 2000).map(String), undo: PREFIX + 'Redline to revision' }; } });
+    run: async (a) => { const p = rlPlan(a); const r = applyRevision(doc, p.S.review, { frame: p.frame, revision: a.revision, by: 'CadCraft', date: new Date().toISOString().slice(0, 10), label: PREFIX + 'Redline to revision', words: { head: [t('redline.log.sheet'), t('redline.log.change'), t('redline.log.note'), t('redline.log.asked')] } }); view?.invalidate?.(true); return { clouds: r.clouds, log_objects: r.log, added: r.ids.slice(0, 2000).map(String), undo: PREFIX + 'Redline to revision' }; } });
   T({ name: 'redline_answers', group: 'read', title: 'The redline answers file', description: 'Returns the text of the *.redline-answers.json for the decisions made so far, and the file name to save it under. MarkupCraft reads it to close the markups.',
     inputSchema: obj({ by: { type: 'string', maxLength: 120, description: 'Who answered (defaults to CadCraft).' } }),
     run: async (a) => { const S = rlNeed(); const ans = S.review.answers({ by: a.by || 'CadCraft' }); return { name: redlineAnswersName(S.review.pkg), answers: ans.items.length, text: redlineAnswersJson(ans) }; } });
-  if (F.available) T({ name: 'photo_to_drawing', group: 'edit', title: 'Draw from a photo of a sketch', description: 'Turns a photo (JPEG, PNG, TIFF) of a hand sketch on paper, from an allowed folder, into lines, arcs and circles as PHOTOSKETCH does: finds the sheet, straightens the perspective, applies the paper size and the scale 1:n, one layer per pen colour (SKETCH-BLACK, -RED, -BLUE, -GREEN). Image processing on this computer, no model. One undo step "Assistant: Sketch photo". Returns counts and layers; with preview, nothing is drawn.',
+  if (F.available) T({ name: 'photo_to_drawing', group: 'edit', title: 'Draw from a photo of a sketch', description: 'Turns a photo (JPEG, PNG, TIFF) of a hand sketch on paper, from an allowed folder, into lines, arcs and circles as PHOTOSKETCH does: finds the sheet, straightens the perspective, applies the paper size and the scale 1:n, one layer per pen color (SKETCH-BLACK, -RED, -BLUE, -GREEN). Image processing on this computer, no model. One undo step "Assistant: Sketch photo". Returns counts and layers; with preview, nothing is drawn.',
     inputSchema: obj({ path: PATH, x: { type: 'number', default: 0, description: 'Lower-left corner of the result, x in drawing units.' }, y: { type: 'number', default: 0, description: 'Lower-left corner of the result, y in drawing units.' }, paper: { type: 'string', maxLength: 20, default: 'auto', description: 'auto, or a paper key such as iso-a4, letter, ansi-b.' }, scale: { type: 'number', exclusiveMinimum: 0, default: 1, description: 'Scale of the sketch as 1:n (1 = the page itself).' }, colours: { type: 'boolean', default: true, description: 'false puts everything on one layer.' } }, ['path']),
     preview: async (a) => { const r = await photoJob(a); return { found: r.found, objects: r.entities.length, layers: r.layers.map((l) => ({ name: l.name, lines: l.lines, arcs: l.arcs })), undo: PREFIX + 'Sketch photo' }; },
     run: async (a) => {
@@ -934,10 +1023,11 @@ export function installAgents(app) {
     preview: (a) => ({ wouldUndo: peekUndo(doc.undoStack, a.steps, a.any, PREFIX) }),
     run: async (a) => { const u = undoSteps(doc, a.steps, { any: a.any, prefix: PREFIX }); view?.invalidate?.(true); return { undone: u }; } });
   T({ name: 'drawing_save', group: 'save', title: 'Save the drawing', description: 'CadCraft\'s own Save, in the drawing\'s format (or the one given): on the desktop it is written to its file; in a browser it is downloaded as a copy. With a path (Studio) it is Save as: written there, and later saves go there too. DWG versions 2000, 2004, 2007, 2010, 2013, 2018.',
-    inputSchema: obj({ format: { description: 'dwg, dxf2000 or dxf (default: the drawing\'s own format).', type: 'string', enum: ['dwg', 'dxf2000', 'dxf'] }, path: PATH, version: { description: 'DWG version to write (default: the drawing\'s).', type: 'string', enum: ['2000', '2004', '2007', '2010', '2013', '2018'] }, overwrite: OVERWRITE }),
+    inputSchema: obj({ format: { description: 'dwg, dxf2000 (text DXF, the version given by version, default the drawing\'s own), dxf2000b (binary DXF) or dxf (R12) (default: the drawing\'s own format).', type: 'string', enum: ['dwg', 'dxf2000', 'dxf2000b', 'dxf'] }, path: PATH, version: { description: 'DWG version to write (default: the drawing\'s).', type: 'string', enum: ['2000', '2004', '2007', '2010', '2013', '2018'] }, overwrite: OVERWRITE, verify: { description: 'true: after writing, read the bytes that were written back with CadCraft\'s own reader into a scratch drawing and compare it with the open one (objects by kind, layer names, extents). The answer adds verified, bytes, sha256 (SHA-256 of the written bytes), counts and differences. A failed check is an answer (verified false), not an error. Default false.', type: 'boolean', default: false } }),
     run: async (a) => {
       if (engine.busy) throw new Error('A command is running; try again when it is done.');
       let format = a.format;
+      if (a.verify) { cad.lastSave = null; cad.wantSave = true; }
       if (a.path) {
         needFiles();
         const ext = extOf(a.path);
@@ -945,7 +1035,7 @@ export function installAgents(app) {
         format = format || (ext === 'dwg' ? 'dwg' : 'dxf2000');
         if ((format === 'dwg') !== (ext === 'dwg')) throw new Error('Format ' + format + ' is written to a .' + (format === 'dwg' ? 'dwg' : 'dxf') + ' file.');
       }
-      if (a.version) { if (format && format !== 'dwg') throw new Error('A version is for DWG only.'); doc.meta.dwgVersion = a.version; }   // as SAVEAS's choice: kept for this drawing
+      if (a.version) { if (format && format !== 'dwg' && !/^dxf2000b?$/.test(format)) throw new Error('A version is for DWG and DXF 2000 to 2018 only.'); if (/^dxf2000b?$/.test(format || '')) doc.meta.dxfVersion = a.version; else doc.meta.dwgVersion = a.version; }   // ORS3.4: a DXF version too   // as SAVEAS's choice: kept for this drawing
       const printed = [];
       const stop = capture((s) => printed.push(String(s)));
       let written = null;
@@ -955,11 +1045,23 @@ export function installAgents(app) {
           if (!r.written.length) throw new Error(r.errors[0] || 'Nothing was written to ' + a.path + '.');
           written = r.written;
         } else await app.saveFile(format);
-      } finally { stop(); }
-      return { saved: doc.version === doc.savedVersion, ...(written ? { path: written[0] } : {}), printed };
+      } finally { stop(); cad.wantSave = false; }
+      const res = { saved: doc.version === doc.savedVersion, ...(written ? { path: written[0] } : {}), printed };
+      if (a.verify) {   // MW.423: the bytes handed over (the download, or the file bridge), read back into a scratch document
+        const ls = cad.lastSave; cad.lastSave = null; cad.wantSave = false;
+        if (!ls) return { ...res, verified: false, differences: [{ code: 'nothing_written' }] };
+        const bytes = await bytesOf(ls.data);
+        const ext = ls.format === 'dwg' ? 'dwg' : 'dxf';
+        const v = ls.format === 'dxf2000b' ? { verified: false, bytes: bytes.length, sha256: await sha256Hex(bytes), counts: null, differences: [{ code: 'binary_dxf_not_read' }], notes: [] }
+          : await verifySaved(bytes, 'saved.' + ext, doc, { readBytes: readDrawingBytes, makeDoc: () => new Doc(), extents: extentsOf });
+        const line = 'Assistant: verified save ' + (ls.name || '') + ': ' + (v.verified ? 'matches' : 'does NOT match') + ', ' + v.bytes + ' bytes, SHA-256 ' + v.sha256;
+        try { app.print(line); } catch { /* no log */ }
+        return { ...res, ...v };
+      }
+      return res;
     } });
   T({ name: 'drawing_plot', group: 'export', title: 'Plot to PDF', description: 'A vector PDF of a sheet (layout) or of the model (extents or a window, on a paper at a scale or fitted), downloaded (desktop: saved where the person chooses). Papers ' + PAPER_KEYS.join(', ') + '; scales "1:50", "1/4\\" = 1\'-0\\"" or "fit".',
-    inputSchema: obj({ layout: { description: 'Name of the layout (sheet) to plot; default: the model.', type: 'string', maxLength: 255 }, window: { ...box, description: 'Plot this box instead of the extents (model only): minX, minY, maxX, maxY in drawing units.' }, paper: { description: 'Paper size key (iso-a4, letter, ansi-b …); default: the layout\'s own.', type: 'string', enum: PAPER_KEYS, default: 'iso-a3' }, portrait: { description: 'true = portrait (default false).', type: 'boolean', default: false }, scale: { description: '\'fit\' (default) or a scale such as \'1:100\'.', type: 'string', maxLength: 40, default: 'fit' }, mono: { description: 'true prints black lines when the drawing names no plot style table (default true).', type: 'boolean', default: true }, pen: { description: 'Pen width in millimetres when mono (default 0.25).', type: 'number', minimum: 0.05, maximum: 2, default: 0.25 }, name: { description: 'File name for the PDF without a folder (Studio writes it beside the drawing).', type: 'string', maxLength: 120 },
+    inputSchema: obj({ layout: { description: 'Name of the layout (sheet) to plot; default: the model.', type: 'string', maxLength: 255 }, window: { ...box, description: 'Plot this box instead of the extents (model only): minX, minY, maxX, maxY in drawing units.' }, paper: { description: 'Paper size key (iso-a4, letter, ansi-b …); default: the layout\'s own.', type: 'string', enum: PAPER_KEYS, default: 'iso-a3' }, portrait: { description: 'true = portrait (default false).', type: 'boolean', default: false }, scale: { description: '\'fit\' (default) or a scale such as \'1:100\'.', type: 'string', maxLength: 40, default: 'fit' }, mono: { description: 'true prints black lines when the drawing names no plot style table (default true).', type: 'boolean', default: true }, pen: { description: 'Pen width in millimeters when mono (default 0.25).', type: 'number', minimum: 0.05, maximum: 2, default: 0.25 }, name: { description: 'File name for the PDF without a folder (Studio writes it beside the drawing).', type: 'string', maxLength: 120 },
       path: { ...PATH, description: 'Studio: write the plot here (a .pdf, or an .svg, inside the allowed folders) instead of asking where.' }, overwrite: OVERWRITE }),
     run: async (a) => {
       if (a.path) { needFiles(); if (!/^(pdf|svg)$/.test(extOf(a.path))) throw new Error('The plot is written to a .pdf or .svg file.'); }
@@ -987,7 +1089,7 @@ export function installAgents(app) {
       return { format: fmt, bytes: r.bytes.length, report: r.report, downloaded: name + '.' + fmt };
     } });
   // Track CH (0.8, process-link_PART_3): describe a plant and get it, change a line, the control lists, optimise overnight. The living model is the P&ID
-  // add-on's: while it is on it hands itself over on globalThis.ccProcessHost (addons/pid/lib/process-link.js); with it off the tools say what to switch on.
+  // add-on's: while it is on it hands itself over on globalThis.ccProcessHost (the P&ID add-on's process-link.js); with it off the tools say what to switch on.
   {
     const PH = () => globalThis.ccProcessHost || null;
     const needPid = () => { const e = new Error('The process tools work through the P&ID add-on, which is off. Switch it on in Settings, Add-ons.'); e.name = 'ToolError'; e.code = 'unsupported'; e.next = ['Switch on the P&ID add-on, then call this tool again.']; e.retry = 'never'; throw e; };

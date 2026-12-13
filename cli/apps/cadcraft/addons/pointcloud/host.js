@@ -10,9 +10,10 @@ import * as las from '../../las.js';
 import { placement } from './common.js';
 
 export const ground = false;
-export const accept = '.las,.laz,.e57,.ply,.pcd,.ptx,.xyz,.pts';
+export const accept = '.las,.laz,.e57,.ply,.obj,.usdz,.usdc,.glb,.pcd,.ptx,.xyz,.pts';
 export const engineDeps = () => ({ las });
 export const readers = () => import('../../pointcloud.js');
+export const e57 = () => import('../../e57.js');   // 0.10 PERF.25: its e57Detail reads the XML section for the page-by-page reader
 
 const wsOf = () => (window.cadcraft && window.cadcraft.host && window.cadcraft.host.ws3d) || null;
 let current = null;   // { view, host }
@@ -38,7 +39,7 @@ function build(ws, ctx) {
 export function app(ctx) {
   if (!window.cadcraft || !window.cadcraft.host || !window.cadcraft.host.open3d) return null;
   return {
-    show3D: async () => { if (!wsOf()) await window.cadcraft.host.open3d(); },
+    show3D: async () => { if (!wsOf() || !wsOf().active) await window.cadcraft.host.open3d(); },   // FX.36: also when the 3D tab was left for the model tab
     get view3d() { const ws = wsOf(); if (!ws || !ws.view3d) return null; if (!current || current.view !== ws.view3d) current = build(ws, ctx); return { view: current.host }; },
   };
 }
