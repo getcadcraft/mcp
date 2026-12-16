@@ -1,0 +1,196 @@
+# Keys and mouse actions
+
+App: ModelCraft · Kind: manual · Knowledge pack 0.15.0 (release 0.15) · Source: help topic keyboard
+
+Summary: Every keyboard shortcut, mouse action, trackpad gesture and touch gesture in ModelCraft, grouped by what they do.
+Keywords: keyboard, shortcuts, keys, hotkeys, mouse, trackpad, touch, gestures, cheat sheet, ctrl, command, arrow keys
+
+These are the push-pull keys, the ones ModelCraft starts with. For the other style, see Modeler keys (see manual/modelcraft/keyboard.txt) below and ModelCraft settings (see manual/modelcraft/settings.txt).
+
+Shortcuts work when the 3D view or a toolbar button has focus. If you just typed in a panel field or changed a list in **Style**, click in the 3D view first, or your keys go to that field. See Keys, mice and trackpads (see manual/basics/keys.txt) for how keys are written on each computer.
+
+## Tools
+
+| Key | Tool |
+|---|---|
+| Space | **Select** |
+| L | **Line** |
+| R | **Rectangle** |
+| C | **Circle** |
+| N | **Polygon** |
+| A | **Arc** |
+| F | **Offset** |
+| B | **Paint** |
+| P | **Push/pull** |
+| M | **Move** |
+| Q | **Rotate** |
+| S | **Scale** |
+| E | **Eraser** |
+| T | **Tape** measure |
+| D | **Dimension** |
+| O | **Orbit** |
+| H | **Pan** |
+| Z | **Zoom** |
+
+Tool letters work without modifier keys only: Shift with a letter does nothing, except the ones below.
+
+## Model and file
+
+| Key | Does |
+|---|---|
+| G | Make component from the selection |
+| Shift+G | Make group from the selection |
+| Shift+Z | Zoom extents (the whole model) |
+| Shift+F | Selection filter: step through faces, edges, vertices, objects and back to everything. Shift+Alt+F turns it off. See Select things (see workflows/modelcraft/select.txt) |
+| Shift+L | List everything under the pointer, see through to what is behind, and pick it (or hold the left button still for half a second). See Select things (see workflows/modelcraft/select.txt) |
+| Ctrl+Z (Cmd+Z on a Mac) | Undo |
+| Ctrl+Y (Cmd+Y on a Mac) or Ctrl+Shift+Z (Cmd+Shift+Z on a Mac) | Redo |
+| Ctrl+S (Cmd+S on a Mac) | Save (downloads the `.modelcraft` file) |
+| Ctrl+O (Cmd+O on a Mac) | Open a model |
+| Ctrl+A (Cmd+A on a Mac) | Select everything (in the open group, if one is open) |
+| Ctrl+C (Cmd+C on a Mac) | Copy the selection |
+| Ctrl+X (Cmd+X on a Mac) | Cut the selection |
+| Ctrl+V (Cmd+V on a Mac) | Paste: the copy follows the pointer, click where it goes |
+| Ctrl+Shift+V (Cmd+Shift+V on a Mac) | Paste in place (where it was copied from) |
+| Ctrl+D (Cmd+D on a Mac) | Duplicate: a copy moves with the pointer, click to put it down |
+| Delete or Backspace | Erase the selection |
+| PageDown / PageUp | Next / previous scene |
+| F1 | Open or close this help (also **Help** in the app bar; Esc inside the help closes it) |
+| Ctrl+Shift+F | Screen mode: full screen, then bars hidden, then normal (Control on a Mac too) |
+
+The File menu (and the Help menu of the menu styles) also holds **About ModelCraft**, which shows the version and edition you are running, a link to the app's page and a **Report a problem** button; the command palette finds it too.
+
+## Esc
+
+Esc backs out one level each time you press it:
+
+1. Cancels what the tool is in the middle of (a line being drawn, a push/pull, a move). Everything goes back.
+2. Switches to **Select**.
+3. Clears the selection.
+4. Closes the group you are editing.
+
+It also stops scenes from playing. In the value box, Esc clears what you typed and returns to the view.
+
+## While a tool is working
+
+| Key | Does |
+|---|---|
+| A digit, or one of `. , - ' " [ < * /` | Starts typing in the value box |
+| Enter | Applies what you typed in the value box |
+| Right | Locks to the red axis (press again to unlock) |
+| Left | Locks to the green axis |
+| Up | Locks to the blue axis |
+| Down | Locks parallel to the last edge you hovered before the first click |
+| Hold Shift | Holds the direction you are snapped to, while held |
+| Ctrl, Ctrl (Cmd on a Mac) or Alt (Move) | Switches between moving and copying |
+
+Arrow-key locks work in **Line**, **Move**, **Scale** and **Tape** (when measuring from a point), after the first click. In **Rectangle**, **Circle** and **Polygon** the arrow keys choose the plane the shape lies on (Right red, Left green, Up blue), before or after the first click; see Choose the plane with an arrow key (see workflows/modelcraft/draw-faces.txt). **Push/pull** always moves along the face's direction and has no locks. In **Rotate** the arrow keys show a "Locked" message after the first click but do not change the turn.
+
+## Arrow keys at other times
+
+When no tool is in the middle of something, the arrow keys move the camera:
+
+| Key | Does |
+|---|---|
+| Left Right Up Down | Orbit |
+| Shift with an arrow | Pan |
+
+## Mouse
+
+| Action | Does |
+|---|---|
+| Click | Uses the current tool |
+| Press, drag, release | Same as two clicks (for drawing tools); a box selection (for **Select**); erases along the way (for **Eraser**) |
+| Double-click | **Select**: face with its edges, edge with its faces, opens a group; empty space closes the group. **Push/pull**: repeats the last distance |
+| Triple-click | **Select**: everything connected |
+| Shift + click | **Select**: toggle in and out of the selection |
+| Ctrl (Cmd on a Mac) + click | **Select**: add to the selection |
+| Shift + Ctrl (Cmd on a Mac) + click | **Select**: remove from the selection |
+| Middle-button drag | Orbit, with any tool |
+| Shift + middle-button drag | Pan, with any tool |
+| Right-button drag | Pan, with any tool |
+| Wheel | Zoom toward the pointer |
+
+There is no right-click menu.
+
+## Trackpad
+
+What a two-finger swipe does depends on **Settings** › **ModelCraft** › Scrolling:
+
+| Gesture | Trackpad (or worked out) | Mouse wheel |
+|---|---|---|
+| Two-finger swipe | Orbit | Zoom toward the pointer |
+| Shift + two-finger swipe | Pan | Zoom |
+| Pinch | Zoom toward the pointer | Zoom toward the pointer |
+| Two-finger press and drag (secondary click held) | Pan | Pan |
+
+See Orbit, pan and zoom (see workflows/modelcraft/orbit-pan-zoom.txt) and ModelCraft settings (see manual/modelcraft/settings.txt).
+
+## Modeler keys
+
+With **Settings** › **ModelCraft** › Controls set to Modeler style:
+
+| Key | Does |
+|---|---|
+| W or Space | **Select** |
+| L / B / C / N | **Line** / **Rectangle** / **Circle** / **Polygon** |
+| E | **Push/pull** (extrude) |
+| T | **Tape** measure |
+| D | **Dimension** |
+| G | Move the selection at once, from the pointer |
+| R | Rotate the selection about its middle (blue axis) |
+| S | Scale the selection about its middle |
+| X / Y / Z while moving or rotating | Lock the red / green / blue axis (again to unlock) |
+| Click or Enter | Put it down |
+| Esc or right-click | Put it back |
+| Shift+D | Duplicate and move the copy |
+| X or Delete | Delete the selection |
+| A / Alt+A | Select all / select nothing |
+| Tab | Open the selected group or component; again to close it |
+| Ctrl+G (Cmd+G on a Mac) / Ctrl+Shift+G (Cmd+Shift+G on a Mac) | Make group / make component |
+| Numpad 1 / 3 / 7, or the number row when **Views on the number row** is on | Front / right / top view (Ctrl (Cmd on a Mac) for back / left / bottom) |
+| Numpad 5, or the number row when **Views on the number row** is on | Perspective on or off |
+| Numpad ., or the period key when **Views on the number row** is on | Zoom to the selection |
+| Home or Shift+C | Zoom extents |
+| Shift+Tab | Snapping on or off |
+| Middle-button drag / with Shift / with Ctrl (Cmd on a Mac) | Orbit / pan / zoom |
+| Alt + drag / Alt+Shift + drag | Orbit / pan (no middle button needed) |
+
+With the **Modeler** style, **Settings** › **Views on the number row** (off at the start) puts those views on the digits above the letters, for a keyboard without a number pad. Until it is on, those digits start a typed value, as in the other styles; once it is on they pick views, except while a tool is busy or a value is being typed, when they still go to the value box.
+
+Copy, paste, undo, save and open keep the keys listed above. Typed values, the value box and **Push/pull** work the same in both styles.
+
+## Touch screen
+
+| Gesture | Does |
+|---|---|
+| Tap | A click with the current tool |
+| Double-tap | A double-click |
+| Press, drag, lift | Same as press, drag, release with a mouse |
+| Two fingers: pinch | Zoom |
+| Two fingers: move together | Pan (Settings › ModelCraft › Touch screen can make it Orbit) |
+| Three fingers: move together | Orbit (Pan when two fingers orbit) |
+| Hold one finger still | Finishes the tool, as Enter; with nothing going on, then drag to orbit |
+| A second finger during a one-finger action | Cancels that action |
+| **Orbit** tool, then drag one finger | Orbit |
+
+To type a value on a touch screen, tap the value box at the bottom, type, and press the keyboard's Enter (or Go) key.
+
+## Where Move lives
+
+Move lives in the **Move** tool, key M: pick what to move, click a base point, then a second point or type a distance. See Move, copy and make arrays (see workflows/modelcraft/move-copy.txt).
+
+## When the working card is up
+
+While the working card is on screen, Esc does what its Stop button does: it stops that job (the newest card, if several are up). It does nothing to a card that has no Stop button, and a text box or a dialog that has the focus keeps its own Esc. Work that never opens the card is not covered.
+
+Some long jobs that run in the background, such as reading a Revit or STEP file with its add-on, also have a **Hide** button on the card. Press it to keep working: the card becomes a small pill at the bottom right that says how many jobs run, with the newest one's name and progress. Press the pill (or reach it with Tab and press Enter) to list the jobs, each with **Stop** where it can be stopped, and **Show** to bring its card back. Esc closes the list and never stops a hidden job. When a hidden job ends, is stopped or fails, a short note says so, and the sound for long jobs plays if you turned it on in Settings. A job that needs the whole window has no **Hide**.
+
+## Find a command: other words, pins, typing over the view
+
+Ctrl+K opens Find a command. Besides a command's own name it knows the words other programs use for it, such as "pad" or "pocket", and the line under the name says **matches: the word**. A match on the name itself always ranks first, and every word you type must still match. The word lists are a first guess from common usage and have not yet been checked with daily users of those programs.
+
+- **Pin** a command with the star on its row: up to six, shown first when the box is empty. Drag a pinned row, or press Alt+Up or Alt+Down, to reorder them. Pins are kept in this browser, for each app.
+- **Options** are behind the gear in the box. **Open by typing** (off by default): with the view focused and no box or command line waiting for typing, a letter opens the box with that letter. A single-key command of your key set always wins, so that letter still runs the command. **Open at the pointer** opens the box where the pointer is, kept inside the window. **Your own words** adds a word of yours for a command, and removes it again.
+
+Reading another program's shortcut or alias file is not built.

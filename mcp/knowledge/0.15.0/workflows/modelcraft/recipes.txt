@@ -1,0 +1,61 @@
+# ModelCraft assistant recipes
+
+App: ModelCraft · Kind: workflow · Knowledge pack 0.15.0 (release 0.15) · Source: the prompt starters of the app's skill packs
+
+Summary: Requests that are tested with every build, each with the tool calls an assistant makes for it.
+
+## Draw a box
+
+Draw a box of a given size.
+
+Ask: Draw a box {{size}}.
+
+The calls an assistant makes (tested with the examples of skill pack modelcraft-massing):
+
+1. `box_add` {"size":["2m","1m","1m"],"name":"2m by 1m by 1m"}
+
+## Raise the top of a box
+
+Push the top face of a box up by a distance.
+
+Ask: Make the box taller by {{distance}} by pushing its top face up.
+
+The calls an assistant makes (tested with the examples of skill pack modelcraft-massing):
+
+1. `box_add` {"size":["2m","1m","1m"]}
+2. `faces_list` {"instance":"$b.instance"}
+3. `push_pull` {"instance":"$b.instance","face":"$f.faces[normal.2=1].id","distance":"0.5m"}
+
+## Paint the top face
+
+Paint the top face of a box with a library material.
+
+Ask: Paint the top of the box with {{material}}.
+
+The calls an assistant makes (tested with the examples of skill pack modelcraft-massing):
+
+1. `box_add` {"size":["2m","1m","1m"]}
+2. `faces_list` {"instance":"$b.instance"}
+3. `paint` {"instance":"$b.instance","faces":["$f.faces[normal.2=1].id"],"paint":"brick-red"}
+
+## Golden hour with fog
+
+Set the time of day and the weather of the view.
+
+Ask: Light the model at {{time}} with fog.
+
+The calls an assistant makes (tested with the examples of skill pack modelcraft-massing):
+
+1. `look_set` {"time":"golden-hour","weather":"fog"}
+2. `look_describe` {}
+
+## Put people in the yard
+
+Place a number of people in a rectangle of the site.
+
+Ask: Put {{count}} people in the yard.
+
+The calls an assistant makes (tested with the examples of skill pack modelcraft-massing):
+
+1. `box_add` {"size":["2m","1m","1m"]}
+2. `people_add` {"where":{"rect":[0,3,6,6]},"count":2,"seed":1}

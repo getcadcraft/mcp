@@ -1,0 +1,68 @@
+# Notes on the part
+
+App: PartCraft · Kind: workflow · Knowledge pack 0.15.0 (release 0.15) · Source: help topic notes-on-the-part
+
+Summary: Pin numbered notes to a face, an edge or a corner of the part; they stay with it when the model changes, are listed, searched, ticked off and saved as CSV in a Notes panel, and can ask a connected assistant to do something.
+Keywords: note, notes, comment, review, pin, marker, annotation, remark, to do, tick off, done, open, lost, csv, assistant, answer, reply, request
+
+A **note** is a short remark that stays on the part itself: "too thin for the mold" on a wall, "deburr" on a hole's edge, "datum" on a corner. It shows as a small numbered circle in the view.
+
+## Add a note
+
+Choose **Note** in the **View** group's **Views** menu, click a face, an edge or a corner, type in the small box at the pointer and press Enter. A click within 10 pixels of a corner pins the note to that corner; a click on an edge pins it to the edge; any other click on a face pins it to the face. Esc cancels the box, and Esc again ends the command. Double-click a marker (or a row in the panel) to change its text. A note can hold up to 2,000 characters, and a part up to 2,000 notes.
+
+## Draw on the picture
+
+In the model, the box of a new note has the tick **Keep a picture of the view**. Ticking it takes a small picture of the 3D view as it stands, so turn and zoom the view first. The picture shows in the box with its tools:
+
+- **Pen** draws freehand. **Arrow** is drawn from its tail to its tip. **Circle** and **Box** are dragged from one corner to the other; hold Shift for a true circle or a square.
+- Four colors (red, yellow, blue, black) and two thicknesses, **Thin** and **Thick**.
+- **Undo last stroke** (or Ctrl+Z (Cmd+Z on a Mac) after a stroke, when you are not typing in the text field) removes the newest mark; **Clear** removes them all.
+
+Press **Keep** (or Enter in the text field) to keep the note with its picture and marks; **Cancel** or Esc drops it. To draw more later, or to remove marks, click the picture under the note in the **Notes panel**. There every stroke, **Undo last stroke** and **Clear** is one undo step, so Ctrl+Z (Cmd+Z on a Mac) after closing takes back one change at a time.
+
+The marks are kept beside the picture, not painted into it, and a picture holds up to 100 of them. A connected assistant sees them: Use PartCraft with an AI assistant (see workflows/partcraft/use-with-ai-assistants.txt). An older version of PartCraft shows the picture without the marks, and a save there drops them. Drawing is made with a mouse or a pen; it has not been tried with a finger.
+
+## Read them
+
+Hover a marker to see its text; click it to select the note and light up what it is on. A marker behind the part is dimmed, not hidden. A done note is gray with a tick. **Show notes** hides or shows all markers.
+
+**Notes panel** (also in the **Views** menu) lists each note with its number, text, what it is on ("Face of Extrude1"), who wrote it and the day. Its title carries the number still open. Tick a row to mark it done; click a row to zoom to its marker. **Show** filters All, Open, Done or Lost; the search box looks in the text and the name. **Renumber** makes the numbers 1, 2, 3 again after a delete; **Save as CSV** writes number, text, on what, by, date and state.
+
+## Ask an assistant
+
+In the **Notes panel**, tick **For the assistant** under a note to leave it as a request, for example "make this an M6 thread" on a hole. An assistant you have connected (see Use PartCraft with an AI assistant (see workflows/partcraft/use-with-ai-assistants.txt)) can list the open notes, do the work with its other tools, write what it did under the note and mark it done. Nothing happens by itself: you still tell your assistant to look at the notes.
+
+Each answer shows under its note with the assistant's name and the time. Check the work, then keep the note done or press **Open again**. A note keeps up to 20 answers of 2,000 characters. Ticking, answering, marking done and opening again are one undo step each.
+
+The tick lets a connected assistant treat the note's words as a request, and a part file from someone else can arrive with notes already ticked. Read them before you ask an assistant to work through them. An assistant with Read permission can see every note, ticked or not.
+
+## When the model changes
+
+Notes are not history steps and never make the part rebuild. After each rebuild every note finds its face, edge or corner again by the same stable names the add-on references use, and moves with it: change the height and a note on the top face rides up with it. If that face, edge or corner is gone (you deleted the hole), the note is marked **Lost**: it stays where it was, with a dashed ring, and is still listed. It is found again if the feature comes back (undo, for example). Lost notes are counted apart from the open ones.
+
+Adding, editing, ticking and deleting a note are each one undo step and mark the file changed.
+
+## Datum flags and tolerance frames
+
+A numbered note is plain text. To put a datum flag or a tolerance frame such as flatness 0.05 on a face, see Datum flags and tolerance frames on the part (see workflows/partcraft/tolerances-on-the-part.txt).
+
+## Files and exports
+
+Notes are saved in the part file (and an assembly's in the assembly file), in an extra key that older versions of PartCraft ignore: they open the part without its notes, and a save there drops them. A version that has notes but not the assistant's tick and answers shows the notes without those two, and a save there drops them. **Save as script** leaves notes out. STL, 3MF, STEP and drawings carry no notes: nothing about them is exported.
+
+## Notes in a sketch
+
+While you edit a sketch, **Note** also works there: click a line, an arc, a circle or a point of the sketch and type. The note stays on that sketch item. It shows while that sketch is open, and in the model view while the sketch is drawn there (a sketch that a feature uses is drawn only when you select it). If the item or the sketch step is deleted, the note is marked **Lost**, like a note on a deleted face.
+
+## Notes in an assembly
+
+In an assembly, **Note** pins a note to a face of a placed part. The note is kept on the assembly, not in the part, and it rides with the part: when a joint, a drag or a typed move turns or moves the part, the marker goes with it. The **Notes panel** lists the assembly's notes, and below them the notes saved in each placed part's own file, read-only, with the part's name in front (change those in the part). The panel's search also looks at part names, and **Save as CSV** includes both. If a placed part is deleted, or the face is gone from the part, the note is marked **Lost** and stays listed. Assembly notes are saved in the assembly file in an extra key that older versions ignore. The assistant's note tools read and write the notes of the part that is open, not the assembly's.
+
+## Tools for an assistant
+
+A connected assistant can list the notes (`notes_list`), add one (`note_add`, on a face, an edge or a corner it names, or on the face nearest to a spot x, y, z), change its words (`note_update`), answer it (`note_reply`), mark it done or open (`note_done`) and delete it (`note_remove`). Each change is one undo step, the same as by hand.
+
+## Not built yet
+
+Notes on a whole body or feature, on a parameter, on an edge or a corner of a placed part, and on sketch geometry inside an assembly are not in this version. Replies from several people, notes shared live between people, and notes in STEP or on drawings are not built either.

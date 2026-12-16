@@ -1,0 +1,116 @@
+# The CadCraft screen
+
+App: CadCraft · Kind: manual · Knowledge pack 0.15.0 (release 0.15) · Source: help topic workspace
+
+Summary: A tour of every bar, panel and tab in the drafting app, by the name it has on screen.
+Keywords: screen, interface, toolbar, ribbon, panels, command line, status bar, tabs, layout tabs, properties, layers panel, tour
+
+The screen has seven parts. From top to bottom: the app bar, the toolbar, the drawing area with a panel on each side, the tabs under the drawing, the command line and the status bar.
+
+## The app bar
+
+The thin bar at the very top belongs to the site, not to the drawing. It shows the CadCraft mark, the app name, which version you are running, a link to the app's page, a **Help** button (or F1), a **Save for offline** button, a **Full screen** button and two theme buttons, **Paper** and **Model**.
+
+The **Settings** button (gear) holds CadCraft's own settings and the ones every app shares: see CadCraft settings (see manual/cadcraft/settings.txt).
+
+**Save for offline** keeps a copy of CadCraft, including its DWG reader, in this browser so it opens with no connection. Its label shows the state: "Saving N of M", "Offline ready", "Could not save" or "Offline not available". See Working offline (see manual/basics/offline.txt).
+
+> Note:
+> The **Paper** and **Model** buttons in the app bar only change the colors of the screen: **Paper** is a light theme, **Model** a dark one. They have nothing to do with the **Model** tab under the drawing, which switches between the drawing and its sheets.
+
+The **Full screen** button, or Ctrl+Shift+F (the Control key on every computer, Mac included), cycles through three screen modes: normal, full screen, and full screen with the bars hidden. With the bars hidden, move the pointer to the top edge of the screen to bring them back.
+
+## The toolbar
+
+Under the app bar is the toolbar. Every button runs a command, exactly as if you had typed it, so the command line asks the same questions either way. Hover a button to see its command alias. On the toolbar **File**, **Edit** and **View** come first, then **Draw**, **Modify** and the other tool groups; in a window narrower than 1920 pixels **Edit** and **View** show icons only. The groups are:
+
+| Group | Buttons |
+|---|---|
+| File | **New**, **Open**, **Save**, **Save as**, **Plot** |
+| Draw | **Line**, **Polyline**, **Circle**, **Arc**, **Rectangle**, **Polygon**, **Ellipse**, **Text**, **Paragraph**, **Hatch**, and **More**: **Point**, **Construction line** and **Ray** (see Construction lines and rays (see workflows/cadcraft/construction-lines.txt)) |
+| Modify | **Move**, **Copy**, **Rotate**, **Scale**, **Mirror**, **Stretch**, **Offset**, **Trim**, **Extend**, **Fillet**, **Chamfer**, **Explode**, **Erase**, and **More**: **Array**, **Join**, **Match properties**, **Break** and **Lengthen** |
+| Annotate | **Linear**, **Aligned**, **Angle**, **Radius**, **Diameter** (dimensions), **Leader** (multileader), and **More**: **Continue dimension**, **Baseline dimension** and **Revision cloud** |
+| Parametric | **Auto**, **Constrain**, **Dimension**, **Parameters**, and **More** with each constraint (see Constrain a drawing (see workflows/cadcraft/constraints.txt)) |
+| Blocks | **Make**, **Insert**, **Library**, and **More**: **Edit block** and **Define attribute** |
+| Sheets | **New sheet**, **Viewport** |
+| Edit | **Undo**, **Redo**, **Copy** (to the clipboard), **Paste**, and **More**: a menu with **Cut**, **Copy**, **Paste**, **Paste in place**, **Duplicate and move**, **Delete**, **Select all**, **Select none**, **Quick select**, **Select similar** and **Find and replace**, each with its key |
+| View | **Extents**, **Window**, **Previous**, and **More**: **Measure distance**, **Area**, **Measure (radius, angle …)**, and the split screen: **Split side by side**, **Split stacked**, **Four panes**, **One pane** (see Split the screen (see workflows/cadcraft/split-screen.txt)), and **Turn view 90° left**, **Turn view 90° right**, **Back to world** (see Turn the view (see workflows/cadcraft/ucs-and-turned-view.txt)) |
+
+**Copy** in the **Modify** group is the `COPY` command (base point, then where each copy goes); **Copy** in the **Edit** group puts objects on the clipboard for **Paste**. See Copy, paste and duplicate (see workflows/cadcraft/copy-paste.txt). The button of the command that is running stays highlighted until the command ends. Tooltips name the Windows shortcuts ("Ctrl+O"); on a Mac, Ctrl+O (Cmd+O on a Mac) works too.
+
+On a short window (a laptop with its display scaled to 125 % or more, for example) the toolbar never takes the drawing's place: when the drawing would get too little height, the buttons drop the words under their icons and the group names (hover a button for its name), and if that is still not enough the toolbar becomes one row that scrolls sideways. A taller window brings the words back.
+
+### Hide and reorder the buttons (0.15, in the lab)
+
+Right-click the empty part of a toolbar group and choose **Customize the toolbar**. Every button gets a small eye and a bar appears with **Reset this group**, **Reset the whole toolbar** and **Done**.
+
+- Click a button's eye to hide it. While you customize, a hidden button stays on screen, dimmed, so you can bring it back; after **Done** it is gone from the toolbar. Its command still works: type it in the command line, use its key, or open it from a menu.
+- Drag a button to another place in its group. Or focus a button with the Tab key and press **H** to hide or show it, **Alt+Left** or **Alt+Right** to move it.
+- **Reset this group** puts the group you last used back as the app ships it. **Reset the whole toolbar** does that for every group.
+- A button that a later version adds appears where it ships. A button you hid stays hidden.
+- Each layout keeps its own choices. They are saved for you in this browser (or this desktop app), never in a drawing, and the layouts the app ships do not change.
+- Right-to-left languages and the Studio window have not been tried.
+
+## The left panel
+
+The panel on the left has three sections.
+
+- ****Layers**.** Every layer in the drawing, with a filled dot on the current one. Click a name to make that layer current. Each row has a color swatch (click it to choose a color) and four buttons: on/off (eye), freeze (snowflake), lock (padlock) and plot (printer). **New layer** opens a box to add one. See Organize a drawing with layers (see workflows/cadcraft/layers.txt).
+- ****Blocks**.** The blocks defined in the drawing, how many times each is used, and an **Insert** button for each. See Make and insert blocks (see workflows/cadcraft/blocks.txt).
+- ****Drawing**.** Facts about the open file: name (with "(changed)" when there are unsaved edits), format, size, units, number of objects, layers, blocks and sheets. After you open a file, an "About this file" box lists anything CadCraft could not show or had to convert.
+
+## The drawing area
+
+The middle of the screen is the drawing. The pointer is a crosshair. When CadCraft wants a point, a small marker and a label ("Endpoint", "Midpoint") show where an object snap will land. When it wants objects, the crosshair has a pick box and objects under it light up.
+
+When the drawing is empty, a "Start drawing" card shows a few first commands. It goes away as soon as you run a command or open a file. You can drop a DWG or DXF file anywhere on this area to open it.
+
+## The tabs under the drawing
+
+Below the drawing are the tabs: **Model** first, then **3D**, then one tab per sheet (layout), then a **+** button.
+
+- **Model** is the drawing itself, at full size, in drawing units.
+- **3D** shows the drawing lying on the ground and the solids made from it. While it shows, the toolbar has a **3D** group in place of the drawing groups. See Model in 3D (see workflows/cadcraft/3d-solids.txt).
+- Each sheet tab is a sheet of paper with a title block and viewports onto the model. What you draw there is in paper units (millimeters or inches). Double-click inside a viewport to work on the model through it (see Work on the model through a viewport (see workflows/cadcraft/sheets-and-viewports.txt)). A long sheet name is cut short on its tab; hover the tab for the whole name. With many sheets, **Settings** › **CadCraft** › **Sheet tabs** › **Sheet numbers only** shows just each sheet's number (A-101) on its tab.
+- **+** makes a new sheet with a border, a title block and one viewport. It is the same as the `LAYOUT` command.
+- Double-click a sheet tab to rename it. With a tab focused, Left and Right move between tabs.
+
+Each tab keeps its own zoom and pan. See Set up a sheet (see workflows/cadcraft/sheets-and-viewports.txt).
+
+## The right panel: Properties
+
+The panel on the right changes with what is selected.
+
+- **Nothing selected, on the **Model** tab:** the heading reads **Current settings**. Here you set the **Layer**, **Color** and **Text height** for new objects, the drawing **Units**, and the sizes for new dimensions (**Text height**, **Arrow size**, **Decimals**, **Overall scale**).
+- **Nothing selected, on a sheet:** the heading reads "Sheet:" and the sheet name. You can rename the sheet, change its **Paper** and **Orientation**, **Plot this sheet** or **Delete this sheet**. The settings for new objects follow below.
+- **One object selected:** its type as the heading (Line, Circle, Text, Dimension, Viewport …), then its layer, color and geometry. Type a new value and press Enter to change it.
+- **Several objects selected:** how many, and their common **Layer** and **Color**. Changing either changes them all. "Varies" means they differ.
+
+See Edit with grips and Properties (see workflows/cadcraft/grips-and-properties.txt).
+
+Below it, the **Parameters** panel opens when you choose **Parameters** or type `PARAMETERS`: every parameter and dimensional constraint in one table. See Use parameters and equations (see workflows/cadcraft/parameters.txt).
+
+## The command line
+
+At the bottom is the command line: the history of what you did, and under it the prompt.
+
+- The prompt label reads `Command:` when nothing is running. While a command runs, it shows the question, its options in square brackets and the default in angle brackets, for example `Specify radius of circle [Diameter] <500>:`.
+- As you type a command name, a hint to the right suggests matching commands. Press Tab to accept the first one. "No such command" means nothing matches.
+- Up and Down bring back lines you typed before.
+- The history keeps the last 400 lines. Messages from commands, measurements from `DIST` and `LIST`, and save and plot reports appear here.
+
+## The status bar
+
+The very bottom row is the status bar.
+
+- **Coordinates** on the left: the X and Y of the crosshair. While a command has a base point, it also shows the distance and angle from it, for example `Δ 1200 < 90°`.
+- **Messages** in the middle, such as "Ortho on" or "Current layer: Walls". They fade after a few seconds.
+- ****Grid****, ****Ortho****, ****Polar****, ****Snap****, ****Track****, ****Dyn**** and ****LWT**** on the right. Each is a toggle; a pressed button is on. **LWT** shows lineweights on screen (see Line weights and linetypes (see manual/cadcraft/units-papers-scales.txt)). The small arrow next to **Snap** opens **Object snaps**, where you tick which snaps are active. See Snap to points on objects (see workflows/cadcraft/object-snaps.txt).
+
+## The Plot to PDF dialog
+
+**Plot** (or Ctrl+P (Cmd+P on a Mac)) opens the **Plot to PDF** dialog, with the settings on the left and a live preview on the right. See Plot to PDF (see workflows/cadcraft/plot-pdf.txt).
+
+## The help
+
+F1 or the **Help** button opens this help as a side panel; the drawing stays usable beside it. It works with no connection. F1 again, or Esc inside the panel, closes it. See Using this help (see manual/basics/help.txt). The Help menu also holds **About CadCraft**, which shows the version and edition you are running, a link to the app's page and a **Report a problem** button.

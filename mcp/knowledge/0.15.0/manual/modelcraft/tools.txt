@@ -1,0 +1,62 @@
+# Tool list
+
+App: ModelCraft · Kind: manual · Knowledge pack 0.15.0 (release 0.15) · Source: help topic tools
+
+Summary: Every ModelCraft tool with its key, what each click does, and what you can type into the value box while it works.
+Keywords: tools, toolbar, commands, list, line, rectangle, circle, polygon, offset, arc, curve, spline, follow me, sweep, 2 point arc, arc from center, select, push pull, move, rotate, scale, eraser, tape, dimension, orbit, pan, zoom, place component
+
+The status bar's tip always says what the current tool wants next. Esc cancels what a tool is in the middle of.
+
+## Drawing tools
+
+| Tool | Key | Clicks | Type in the value box |
+|---|---|---|---|
+| **Line** | L | Start, then each next point. Stops when a face closes, or on Esc | A length toward the pointer; `[x,y,z]` a point; `<dx,dy,dz>` an offset (**Length**) |
+| **Rectangle** | R | First corner (ground or a face), opposite corner | Width and depth: `4m,3m` (**Dimensions**) |
+| **Circle** | C | Center (ground or a face), a point on the edge | Before the first click: sides, `24s` or `24` (**Sides**). After: the radius (**Radius**) |
+| **Polygon** | N | Center, a corner | Same as Circle; starts with 6 sides |
+| **Arc** | A | Start, end, then the bulge | The chord's length after the start (**Length**); the bulge after the end (**Bulge**); `12s` for segments |
+| **Protractor** | — | Center, 0° point, then the angle | The angle in degrees (**Angle**) |
+| **Follow me** | — | Select a path, then click the face (or click the face, then an edge of the path) | — |
+| **Paint** | B | A face, group or component | — (Ctrl connected, Shift all of that color, Alt pick up a color) |
+| **Offset** | F | A face (or select a face or edges first), then the side and distance | The distance (**Distance**); into the face is inward |
+| **Curve** | — | Points the curve passes through; Enter or a double-click finishes | A length along the pointer, `[x,y,z]` or `<dx,dy,dz>` for the next point |
+| **Arc center** | — | Center, start, then the end | The radius after the center; the angle in degrees after the start; `12s` for segments |
+
+## Editing tools
+
+| Tool | Key | Clicks | Type in the value box |
+|---|---|---|---|
+| **Select** | Space | Click, double-click, triple-click, drag a box. See Select things (see workflows/modelcraft/select.txt) | With one dimension or edge selected: a new length, which resizes the model |
+| **Push/pull** | P | The face, then the distance. Double-click a face to repeat the last distance | A distance; negative goes the other way (**Distance**) |
+| **Move** | M | From a point, to a point. Hold Ctrl or Alt to copy | A distance toward the pointer, `<dx,dy,dz>` or `[x,y,z]` (**Distance**). After a copy: `3x` or `/3` |
+| **Rotate** | Q | Center (on a face to turn in its plane), start direction, end direction | The angle in degrees (**Angle**) |
+| **Scale** | S | The point that stays, a reference point, the new size | A factor: `2`, `0.5` (**Scale**) |
+| **Eraser** | E | Click or drag over edges, groups, guides and dimensions | nothing |
+| **Tape** | T | From an edge: a parallel guide line. From a point: measures and leaves a guide point | The offset (**Offset**) or the distance (**Length**) |
+| **Dimension** | D | Two corners (or one edge), then where the dimension line goes. See Dimension and resize (see workflows/modelcraft/dimensions.txt) | The offset (**Offset**). Right after: a new length, which resizes the model |
+
+**Move**, **Rotate** and **Scale** work on the selection. If nothing is selected, they take what you click first (a face brings its edges).
+
+## Camera tools
+
+| Tool | Key | Drag to |
+|---|---|---|
+| **Orbit** | O | Turn around the part of the model under the pointer (Shift pans) |
+| **Pan** | H | Slide the view |
+| **Zoom** | Z | Zoom: up is in, down is out |
+| **Extents** | Shift+Z | (a button, not a tool) Fit the whole model |
+
+You rarely need these with a mouse: middle-drag orbits, right-drag pans and the wheel zooms with any tool. See Orbit, pan and zoom (see workflows/modelcraft/orbit-pan-zoom.txt).
+
+## Organize
+
+| Button | Key | Does |
+|---|---|---|
+| **Component** | G | Makes the selection a component |
+| **Group** | Shift+G | Makes the selection a group |
+| **Explode** | none | Turns the selected groups and components back into loose geometry |
+
+## Place component
+
+Not on the toolbar: click **Place** next to a component in the **Components** panel. Click once where the component's origin goes; the tool then returns to **Select**.

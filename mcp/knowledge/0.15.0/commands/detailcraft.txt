@@ -1,0 +1,97 @@
+# DetailCraft commands
+
+App: DetailCraft · Kind: command · Knowledge pack 0.15.0 (release 0.15) · Source: the app's input registry
+
+Summary: Every command a person can run in DetailCraft and every tool an assistant can call, by id.
+
+## Commands a person runs (62)
+
+Each line: the command's id, its name in the menus, its group, and its keys when it has any. The ids are stable; menus and ribbons differ by input style.
+
+
+### Connections
+
+- `connect.endplates`: End plates
+- `connect.baseplate`: Base plate
+- `connect.sheartabs`: Shear tabs
+- `connect.splice`: Splice
+- `connect.gusset`: Gusset
+- `connect.mitre`: Miter
+- `connect.similar`: Apply to similar joints
+
+### Edit
+
+- `edit.undo`: Undo (keys: Ctrl+Z)
+- `edit.redo`: Redo (keys: Ctrl+Y, Ctrl+Shift+Z)
+- `edit.copy`: Copy (keys: Ctrl+C)
+- `edit.paste`: Paste (keys: Ctrl+V)
+- `edit.cut`: Cut (keys: Ctrl+X)
+- `edit.paste-in-place`: Paste in place (keys: Ctrl+Shift+V)
+- `edit.duplicate`: Duplicate (keys: Ctrl+D)
+- `edit.move`: Move (keys: M)
+- `edit.delete`: Delete (keys: Delete)
+- `edit.my-objects`: My objects
+- `edit.select-all`: Select all (keys: Ctrl+A)
+- `edit.select-none`: Select none (keys: Escape)
+
+### File
+
+- `file.new`: New model
+- `file.open`: Open… (keys: Ctrl+O)
+- `file.import`: Import IFC…
+- `file.save`: Save (keys: Ctrl+S)
+- `file.close`: Close the model
+- `file.save-older`: Save a copy for CadCraft 0.10 and older
+- `file.sample`: Open the sample frame
+
+### Output
+
+- `output.ifc`: Export IFC
+- `output.ids`: Check against IDS…
+- `output.usd`: Export USD
+- `output.nc`: NC files
+- `output.nc-send`: Send the NC files to a machine
+- `output.bom`: Bill of materials
+- `output.shop`: Shop drawing
+- `output.drawings`: General-arrangement drawings
+- `output.bending`: Bending schedule
+- `output.rc-sheets`: Reinforcement drawings
+- `output.rc-mesh`: Mesh list
+- `output.report`: Weight report by phase
+- `output.kiss`: KISS file for fabrication software
+- `output.cutdxf`: Cutting files (DXF)
+
+### Place
+
+- `place.select`: Select (keys: V)
+- `place.beam`: Beam (keys: B)
+- `place.column`: Column (keys: C)
+- `place.brace`: Brace (keys: R)
+- `place.plate`: Plate (keys: P)
+- `place.shape`: Plate by outline
+- `place.taper`: Tapered beam
+- `place.bolt`: Single bolt
+- `place.weld`: Single weld
+- `place.footing`: Footing (keys: F)
+- `place.stair`: Stair (keys: S)
+- `place.plant`: Plant steel
+- `place.concrete`: Concrete
+
+### Settings and help
+
+- `app.settings`: Settings (keys: Ctrl+,)
+- `app.palette`: Find a command (keys: Ctrl+K)
+- `app.help`: Help (keys: F1)
+- `app.about`: About DetailCraft
+
+### Views
+
+- `view.3d`: 3D view
+- `view.plan`: Plan view
+- `view.elevation`: Elevation view
+- `view.fit`: Fit the model
+- `view.problems`: Problems (keys: Ctrl+Shift+M) (only where the app offers it)
+
+## Tools an assistant calls
+
+Not listed in this pack: the tool list is read from the lab source, which does not stand for this release. Ask the app itself (tools/list) for the tools it has.

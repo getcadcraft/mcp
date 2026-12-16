@@ -1,0 +1,44 @@
+# Make a punch list
+
+App: MarkupCraft · Kind: workflow · Knowledge pack 0.15.0 (release 0.15) · Source: help topic punch-list
+
+Summary: Turn markups into numbered punch items with an assignee, a due date and a status, and export the list.
+Keywords: punch list, punch, snag list, deficiency, field issues, observation, assign, assignee, due date, closeout, walkthrough, number
+
+A punch item is a markup with a number, an assignee, a due date and an item status. The number is drawn on the sheet next to the markup, so the printed sheet and the list match.
+
+## Add items
+
+1. Mark up each issue on the sheets: a cloud, a callout, a note, anything.
+2. Select one or more of them (see Select, move and change markups (see workflows/markupcraft/select-and-edit.txt)).
+3. Either open the **Punch list** tab and choose **Add selected to the punch list**, or choose **Add to the punch list** in **Properties**.
+
+Result: each markup gets the next number (1, 2, 3…), in sheet order and then in the order they were drawn. A numbered badge appears on the sheet, and the status bar says "Added 3 items to the punch list." Markups that already have a number, and read-only comments, are skipped.
+
+## Fill in the details
+
+In the **Punch list** tab, each item shows its number, subject, text, sheet and status, with three fields under it. The same fields are in **Properties** under "Punch list" when the markup is selected:
+
+- **Assignee**: a name or trade, as free text.
+- **Due**: a date, from the date picker.
+- **Item status**: Open, In progress, Ready for review or Closed.
+
+Click an item's heading to jump to it on its sheet.
+
+The item status is separate from the markup's review status (Open, Accepted, Rejected, Completed). Use the item status for the work, and the review status for the comment.
+
+## Take an item off
+
+Select the markup and choose **Take off the punch list** in **Properties**. The markup stays; only the number goes. While the set is open, numbers are not reused: the next item still gets the next new number, so a gap means an item was taken off. When a file is opened again, numbering carries on after the highest number in it.
+
+## Export the list
+
+Choose **Export CSV** in the **Punch list** tab. You get "<name> punch list.csv" with the columns No., Sheet, File, Page, Item, Comment, Assignee, Due, Status, Markup status, Author and Created, in number order. Open it in any spreadsheet.
+
+The punch numbers, assignees, due dates and item statuses are also saved inside the marked-up PDF, so they come back when you reopen it. Other PDF viewers show the number badge as part of the markup. The markups list's BCF export carries the assignee and due date too (see BCF basics (see manual/markupcraft/bcf-basics.txt)).
+
+## On site with a tablet
+
+Open the set on an iPad, walk the job, and drop a **Note** or draw a **Cloud** at each issue. Add them to the punch list as you go, and save before you leave. See Review on an iPad or touch screen (see workflows/markupcraft/review-on-a-tablet.txt).
+
+A punch list as a formatted PDF or spreadsheet report, and photos attached to items, are not built yet.

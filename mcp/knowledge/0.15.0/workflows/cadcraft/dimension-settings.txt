@@ -1,0 +1,127 @@
+# Set dimension sizes, decimals and scale
+
+App: CadCraft · Kind: workflow · Knowledge pack 0.15.0 (release 0.15) · Source: help topic dimension-settings
+
+Summary: Choose text height, arrow size, decimals and overall scale for new dimensions, change existing ones, and understand how dimension styles work in CadCraft.
+Keywords: dimension style, dimstyle, dimscale, dimtxt, dimasz, dimdec, dimgap, dimexe, dimexo, overall scale, decimals, arrow size, annotation scale, dimtextunit, units in the text, mm, cm, m, km, millimetres, metres, dimlfac, dimpost, millimeters, meters
+
+## What you will learn
+
+How big dimension text and arrows are, how to set them for a drawing plotted at 1:50 or 1:100, and how to change dimensions you already made.
+
+## How dimension sizes work
+
+Every dimension carries its own set of sizes: text height, arrow size, decimals, the gap round the text, how far extension lines run past the dimension line and how far they start from the object. The defaults are close to the common ISO style:
+
+| Setting | Default | Command |
+|---|---|---|
+| Text height | 2.5 | `DIMTXT` |
+| Arrow size | 2.5 | `DIMASZ` |
+| Decimals | 2 (trailing zeros dropped) | `DIMDEC` |
+| Gap round the text | 0.625 | `DIMGAP` |
+| Extension past the dimension line | 1.25 | `DIMEXE` |
+| Offset from the object | 0.625 | `DIMEXO` |
+| Fixed length extension lines | off, 1 | `DIMFXLON`, `DIMFXL` |
+| Overall scale | 1 | `DIMSCALE` |
+
+**Fixed length extension lines.** Switched on, every extension line has the same length, counted from the dimension line back toward the object, instead of starting at the offset. The part past the dimension line (`DIMEXE`) is added, the length is multiplied by the overall scale, and a line never runs back past the object it belongs to. It applies to linear, aligned, angular and arc length dimensions. Set it in a dimension style (the Lines section of `DIMSTYLE`), for one dimension in **Properties** (**Fixed length extension lines** and **Extension line length**), or for new dimensions with `DIMFXLON` and `DIMFXL`. DWG files keep it as the dimension style variables DIMFXLON and DIMFXL (and as overrides on a dimension); DXF files keep them in the same way. DWG 2000 and DXF R12 have no place for these two settings in a style record, so there the dimensions that use the style carry them.
+
+Every size is multiplied by the **overall scale**. Set the sizes as you want them on paper (2.5 mm text), and set the overall scale to the plot scale (50 for 1:50). The text is then 2.5 × 50 = 125 drawing units tall, which plots at 2.5 mm.
+
+> Note:
+> Named dimension styles are managed with `DIMSTYLE`: see the section below. Each dimension also keeps the settings it was made with, so you can still change one dimension alone in **Properties**.
+
+## Set the sizes for new dimensions
+
+Either way below changes only dimensions you make afterwards.
+
+### In the Current settings panel
+
+1. Press Esc so nothing is selected. On the **Model** tab the right panel reads **Current settings**.
+2. Scroll down the panel to **New dimensions**, past the layer, color, units and **Layer 0** rows (on a small screen
+   it starts below the bottom edge). Click in **Overall scale**, type `50` and press Enter.
+3. Set **Text height**, **Arrow size** and **Decimals** the same way if you want other values.
+
+The status bar confirms each one, for example "Overall scale for new dimensions: 50".
+
+### At the command line
+
+1. Type `DIMSCALE` and press Enter.
+2. At `Enter new value for DIMSCALE <1>`, type `50` and press Enter.
+
+The history confirms "DIMSCALE = 50. New dimensions use it; select existing ones to change theirs." `DIMTXT`, `DIMASZ`, `DIMDEC`, `DIMGAP`, `DIMEXE` and `DIMEXO` work the same way. Press Enter at the prompt to keep the current value.
+
+### Feet and inches in dimensions
+
+New dimensions use the drawing's length format: set it with **Length format** in **Current settings** or `UNITS` (see Feet and inches (see manual/cadcraft/units-papers-scales.txt)), and the next dimension reads `12'-6 1/2"`. `DIMLUNIT` sets only the dimensions' format (2 decimal, 3 engineering, 4 architectural, 5 fractional). For a dimension you already made, select it and choose **Format** in **Properties**; with a fractional format, its **Fraction** box takes the power of two (4 = 1/16).
+
+## Dimensions in mm, cm, m or km
+
+A dimension measures in drawing units. It can write that length in millimeters, centimeters, meters or kilometers instead, with the unit after the number: a 1250 mm wall reads `1250 mm`, `125 cm`, `1.25 m` or `0.00125 km`.
+
+1. Set the drawing's **Units** in **Current settings** first (see Units, paper sizes and scales (see manual/cadcraft/units-papers-scales.txt)), so CadCraft knows what one drawing unit is. A unitless drawing is read as millimeters, and `DIMTEXTUNIT` says so.
+2. For new dimensions: press Esc so nothing is selected, and under **New dimensions** choose **Units in the text**: **Drawing units**, `mm`, `cm`, `m` or `km`.
+3. For dimensions you already made: select them, and in **Properties** › **Primary units** choose **Units in the text**.
+
+Or type `DIMTEXTUNIT` (`DTU`) and answer `D`, `MM`, `CM`, `M` or `KM`: with dimensions selected it changes them (one undo step), with nothing selected it sets new dimensions.
+
+**Decimals** (`DIMDEC`) still sets how many decimal places show: with meters and 3 decimals, 1234 mm reads `1.234 m`. The text is written as a decimal number. On a sheet, dimensions measure in the sheet's paper unit (millimeters or inches).
+
+A saved DWG or DXF keeps the choice as the dimension's measurement scale (DIMLFAC) and a suffix (DIMPOST, ` m`), so other programs show the same text. If you change the drawing's **Units** later, dimensions written in mm, cm, m or km are refitted, so they keep saying the right length. **Set by hand (scale or suffix)** means the dimension's **Measurement scale** or suffix was set some other way; choose a unit to replace them.
+
+## Change dimensions you already made
+
+1. Click one dimension. The right panel's heading reads **Dimension**.
+2. The settings are in sections; scroll down the panel to reach the later ones:
+   - **General**: **Dimension style**
+   - **Geometry**: **Kind** and **Measurement** (read only)
+   - **Text**: **Text override** and **Text height**
+   - **Lines and arrows**: **Arrow size**
+   - **Fit**: **Overall scale**
+   - **Primary units**: **Decimals**
+3. Type a new value and press Enter.
+
+The dimension redraws at once. For angular dimensions, **Decimals (°)** sets the decimals of the angle.
+
+> Note:
+> With several dimensions selected, the panel shows the rows they share, and a value that differs between them reads **Varies**. A value you type changes every selected dimension in one step, so one Ctrl+Z (Cmd+Z on a Mac) puts them all back.
+
+## Dimensions from opened drawings
+
+A dimension from an opened DWG or DXF is shown exactly as the other program drew it. Its panel says "Shown as the program that made it drew it. Change it and CadCraft draws it again in its own style." As soon as you change any value, move a grip, or move the dimension, CadCraft redraws it with its own arrowheads and font, using the sizes it read from the file.
+
+Some dimensions can only be read as drawn, not as editable dimensions; the panel then shows "Drawn from" and a block name, and the "About this file" box counts them.
+
+## Common mistakes
+
+- **Changing DIMSCALE did not change anything on screen.** The setting is for new dimensions. Select existing ones and change **Overall scale** in the panel.
+- **Decimals show fewer digits than set.** Trailing zeros are dropped: 2 decimals show `1250` and `1250.5`, not `1250.00`.
+- **Text is the right height on paper in a viewport but wrong in a model plot.** The overall scale must match the scale you plot at. Plotting at Fit to paper gives an odd scale; choose a standard scale in the plot dialog.
+- **Units such as mm or m in the text.** Choose **Units in the text** (see Dimensions in mm, cm, m or km (see workflows/cadcraft/dimension-settings.txt)). For any other word after the number, type it in an override: `<> TYP.`.
+
+## Named dimension styles
+
+Type `DIMSTYLE` (`D`) to open the **Dimension style manager**. It lists the drawing's styles, how many dimensions use each, and which one is current. **Standard** is always there.
+
+- **Set current**: new dimensions use that style's settings and carry its name.
+- **New…**: a new style that starts as a copy of one you choose.
+- **Modify…**: the same fields as the dimension section of **Properties** (lines and arrows, text, fit, units, alternate units, tolerances). Press **OK** and the style changes **and every dimension that uses it changes with it**, setting by setting. A setting you changed on one dimension alone stays as it is unless the style changed that setting.
+- **Rename…** and **Delete**: Standard can't be renamed or deleted, nor can the current style or one that dimensions use.
+- **Compare…**: what differs between two styles.
+- **Mechanical…**: how chamfer notes are written (`CHAMFERNOTE`): the form (2 x 45°, 2 x 2, C2, length and angle), the multiplier sign (x or ×), on a leader or along the chamfer, the decimals of the note (or the dimensions' own), and whether to ask how many alike and write the count first (4x). These are kept with the drawing and are the same for every style, so they apply to new notes only; **Compare…** shows them. Notes already placed keep their writing.
+- The **Mechanical…** page also holds the **hole note** (order of count, diameter and depth; the separator; symbols Ø and ↧ or the words DIA and DEEP; the through wording; upper case), the **thread note** (show the pitch of metric coarse threads; depth wording) and the **center mark** (size of the cross, center lines that pass the circle by a length or a share of the radius). Choose whether they are kept with the drawing or with the dimension style you picked in the manager: then each style can word its notes differently. A saved placed note keeps its wording until you press **Update notes**; center marks already drawn are not changed. A program that does not know these settings opens the drawing and ignores them.
+- **Apply to selected**: select dimensions first; they take the style's settings and its name.
+
+`-DIMSTYLE` does the same on the command line: `Restore`, `Save` (the current settings, including what you typed with `DIMTXT` and the others, under a name), `Delete`, `Apply`, `Compare`, `reName`, `List`.
+
+The styles are saved in a DWG or DXF (its dimension style table) and read from the files you open. The *current* style is not saved: a drawing opens with Standard current. Standard keeps its own settings while another style is current.
+
+To bring a dimension style in from another drawing, with its text style, use Content from a drawing (see workflows/cadcraft/content-from-a-drawing.txt).
+
+## Annotative dimension styles
+
+In the Dimension Style Manager, tick **Annotative** for a style: every new dimension made in it is annotative, sized for the current annotation scale, and keeps its size on paper (the style's overall scale is multiplied by the annotation scale). A mark **A** shows annotative styles in the list. If dimensions already use the style, you are asked once whether to make them annotative too (one undo step); unticking never changes any dimension. The Properties tick on a dimension stays. The tick of a style is kept in DXF 2000 to 2018 and DWG files, and a drawing that arrives with annotative styles opens with it set. DXF R12 has no place for it: saving in that format leaves the tick out and the save report says so.
+
+## Change dimension text and extension lines
+
+`DIMEDIT` (`DED`) works on the dimensions you select: **Home** puts the text back where the style puts it, **New** types other text (`<>` stands for the measurement), **Rotate** turns the text, **Oblique** slants the extension lines of linear and aligned dimensions to an angle you type (press Enter for none). `DIMTEDIT` moves the text to the **Left**, **Right** or **Center** of the dimension line, or turns it (**Angle**), or sends it **Home**. The text always sits on the dimension line: it can't be dragged to a free place.

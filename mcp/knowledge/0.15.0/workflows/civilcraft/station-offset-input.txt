@@ -1,0 +1,8 @@
+# Station and offset input
+
+App: CivilCraft · Kind: workflow · Knowledge pack 0.15.0 (release 0.15) · Source: help topic station-offset-input
+
+Summary: This tool is now called Civil input.
+Keywords: station offset input, STAOFFSETINPUT, renamed
+
+Station and offset input is now **Civil input**, and it also takes a northing and easting and an optional elevation. See Civil input (see workflows/civilcraft/civil-input.txt).

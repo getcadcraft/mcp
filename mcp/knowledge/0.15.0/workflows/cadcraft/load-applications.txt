@@ -1,0 +1,67 @@
+# Load applications (APPLOAD)
+
+App: CadCraft · Kind: workflow · Knowledge pack 0.15.0 (release 0.15) · Source: help topic load-applications
+
+Summary: Load LISP routines and their dialog files, unload them, load them again from the history, and keep the ones you use in the Startup Suite.
+Keywords: appload, ap, load application, lisp, lsp, dcl, routine, startup suite, unload, history, drop, load, customize, manage
+
+## What you will learn
+
+How to load a LISP routine (a `.lsp` file) so its commands work in CadCraft, how to unload it, and how to have it load every time CadCraft starts.
+
+## Load a routine
+
+1. Open **View** › **More** › **Load application…**, or type `APPLOAD` (or `AP`) and press Enter.
+2. Click **Load a file…** and choose one or more `.lsp` files. A routine that opens a dialog usually comes with a `.dcl` file: choose it too.
+3. The dialog says what each file made, for example "Loaded delblocks.lsp: 1 command, DELBLOCKS."
+4. Click **Close**, type the routine's command and press Enter.
+
+You can also drop `.lsp` and `.dcl` files on the drawing, or on the Load applications dialog: they load at once.
+
+The file is read here, in your browser. Nothing is uploaded.
+
+> Tip:
+> Press Enter at an empty command line to run the routine's command again, the same as any other command. Your command aliases can reach it too: see "Edit command aliases".
+
+## Unload a routine
+
+In **Load applications**, under **Loaded applications**, click **Unload** beside the file. The commands it made are gone until you load it again.
+
+## Load a routine every time CadCraft starts
+
+1. Load the routine.
+2. Under **Loaded applications**, click **Add to Startup Suite** beside it.
+
+From now on it loads by itself whenever CadCraft starts in this browser. To stop that, click **Remove** beside it under **Startup Suite**.
+
+The Startup Suite keeps a copy of each file in this browser's storage. If you change the routine, load the new file and add it again.
+
+## Load acad.lsp and acaddoc.lsp from a support folder (Studio)
+
+In CadCraft Studio, **Support folder** in the **Load applications** dialog takes a folder on your computer. Click **Choose folder…**. When CadCraft starts it reads `acad.lsp` and then `acaddoc.lsp` from that folder (whatever the case of the names), loads them, and then loads the Startup Suite. `acaddoc.lsp` is read again each time a new drawing tab opens. Nothing else in the folder is read, and a file over 2 MB is skipped with a message.
+
+If a file defines a function named `S::STARTUP`, it runs once after the files are loaded (also after the Startup Suite). **Load now** does the same on request; **Clear** forgets the folder.
+
+In the browser a page cannot keep a folder, so there is no support folder: use the Startup Suite above. Compiled `.fas` and `.vlx` files and native programs stay refused.
+
+## Load a file again from the history
+
+**History** lists the files you loaded in this browser, newest first. Click **Load** beside one to load it again, without looking for it on your computer.
+
+## Files CadCraft can't load
+
+| File | What it is | What to do |
+|---|---|---|
+| `.fas`, `.vlx` | compiled or protected LISP | load the `.lsp` source instead |
+| `.arx`, `.crx`, `.dbx` | native Windows programs | there is no way to run these in CadCraft |
+| `.dvb` | a VBA project | there is no way to run these in CadCraft |
+| `.craft`, `.lua`, `.py` | CraftScript scripts | open them in PartCraft's Script workspace |
+
+The Load applications dialog says which of these a file is when you choose it.
+
+## Stop a routine
+
+Press Esc. At one of the routine's prompts, Esc cancels it the way the routine expects (its own clean-up runs). If it is busy and not asking anything, Esc stops it outright and says so; your loaded routines stay loaded.
+
+> Note:
+> Everything a routine changes in the drawing is one step: one Ctrl+Z (Cmd+Z on a Mac) takes it all back.

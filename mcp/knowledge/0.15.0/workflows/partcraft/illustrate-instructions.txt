@@ -1,0 +1,16 @@
+# Instructions documents
+
+App: PartCraft · Kind: workflow · Knowledge pack 0.15.0 (release 0.15) · Source: help topic illustrate-instructions
+
+Summary: Turn views into step-by-step instructions: a cover page, one page per step with its picture, the parts it shows, notes, warnings and tools, and a parts list; saved as PDF or as one HTML page that prints well. Templates are files.
+Keywords: illustrate, instructions, assembly instructions, service manual, steps, warning, tools, template, logo, pdf, html
+
+Open the **Instructions** section and click **Start instructions from the views**: each view becomes a step, in the views' order.
+
+For each step choose the **View**, a **Title**, the **Picture** (as the view looks, line art, flat colors or shaded), whether to **List the parts this step shows**, and type **Notes**, **Warnings** and **Tools** (one a line). Steps move up and down; **Add step** adds one from any view.
+
+**A cover page** and **A parts-list page at the end** are on by default. **Save as PDF** writes the pages; **Save as HTML** writes one page that reads on a screen and prints one step a page.
+
+## Templates
+
+The **Template** sets the paper, landscape or portrait, a logo (PNG or JPEG), the heading color and a footer line. **Save template** writes it as a `.partcraft-template.json` file to use in other manuals with **Use a template…**.

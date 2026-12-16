@@ -1,0 +1,89 @@
+# Find your usual commands
+
+App: PartCraft · Kind: manual · Knowledge pack 0.15.0 (release 0.15) · Source: help topic commands-where-to-find-them
+
+Summary: The common commands of a parametric part modeler (sketch, extrude, revolve, fillet, pattern, joint, drawing, simulation, toolpaths and more) and where each one is in PartCraft, with the topic that says how it works and what its limits are.
+Keywords: commands, map, where is, find, switching, equivalent, compare, migrate, familiar, timeline, history, sketch, extrude, revolve, sweep, loft, fillet, shell, pattern, mirror, joint, assembly, drawing, cam, simulation, parameters, configurations
+
+If you come from a parametric part modeler such as Fusion, most of your commands have a place here, often under the same name. This page lists them and points to the topic that explains each one. A topic also says what that command cannot do in this version. What is not built yet (see manual/partcraft/not-built-yet.txt) lists the gaps in one place.
+
+To bring your projects over first, see Bring your projects over as STEP (see manual/partcraft/bring-projects-over-as-step.txt). For habits that differ (no OK button, one profile per sketch, no list-style right-click menus; an optional ring menu is in Marking menu (see workflows/partcraft/marking-menu.txt)), see Coming from another parametric modeler (see manual/partcraft/coming-from.txt).
+
+## Sketching
+
+| The command you know | In PartCraft |
+|---|---|
+| Create sketch on a plane or face | **Sketch** on a plane or a flat face: Draw your first sketch (see workflows/partcraft/sketch-basics.txt) |
+| Line, rectangle, circle, arc, point, spline | **Line**, **Rectangle**, **Circle**, **Arc**, **Point**, **Spline** in the sketch toolbar: Sketch tools (see workflows/partcraft/sketch-tools.txt) |
+| Sketch fillet, trim | **Fillet** and **Trim** in a sketch |
+| Construction lines, center lines | **Construction** and **Centerline** |
+| Sketch dimension | **Dimension**: Fully define a sketch with relations and dimensions (see workflows/partcraft/relations-dimensions.txt) |
+| Constraints: coincident, parallel, tangent, equal and more | The relation buttons in the right panel: Sketch relations (see manual/partcraft/sketch-relations.txt) |
+| Insert a drawing from a DXF file | **Open DXF**: Open a DXF drawing as a sketch (see workflows/partcraft/open-dxf-sketch.txt) |
+| Sketch from an image | **Sketch from a photo…** |
+
+## Making solids
+
+| The command you know | In PartCraft |
+|---|---|
+| Extrude (new body, join, cut) | **Extrude** and **Cut**: Extrude a boss and cut through it (see workflows/partcraft/extrude-and-cut.txt) |
+| Revolve | **Revolve** and **Revolved cut**: Revolve a turned part (see workflows/partcraft/revolve.txt) |
+| Sweep, pipe, loft | **Sweep**, **Pipe**, **Loft**: Sweep, pipe, loft and draft (see workflows/partcraft/sweep-loft-draft.txt) |
+| Rib | **Rib**: Ribs and gussets (see workflows/partcraft/rib.txt) |
+| Hole, thread | **Hole** at sketch points: Drill holes and counterbores (see workflows/partcraft/holes.txt). Threads: Threads on shafts and bores (see workflows/partcraft/threads.txt) |
+| Fillet, chamfer, shell | **Fillet**, **Chamfer**, **Shell**: Round, bevel and hollow (see workflows/partcraft/fillet-chamfer-shell.txt) |
+| Select every parallel edge | Pick one straight edge, then **Select parallel edges** (ribbon: **View** tab, **Clipboard** panel's arrow; menus: Edit group, **More**): Selection filter (see workflows/partcraft/selection-filter.txt) |
+| Draft | **Draft**: Sweep, loft and draft (see workflows/partcraft/sweep-loft-draft.txt) |
+| Offset plane, axis, point | **Plane**, **Axis**, **Point** under **More**: Reference planes, axes and points (see workflows/partcraft/reference-geometry.txt) |
+| Rectangular pattern, circular pattern, mirror | **Linear**, **Circular**, **Mirror**: Pattern and mirror features (see workflows/partcraft/patterns-mirror.txt). Along a curve: **Path pattern** |
+| Combine, move, scale, split, remove a body | **Combine**, **Move body**, **Scale body**, **Split**, **Remove body**: Split, combine, move, scale and remove bodies (see workflows/partcraft/bodies.txt) |
+| Sheet metal flanges, hems, bends and flat pattern | **Base flange**, **Edge flange**, **Contour flange**, **Miter flange**, **Hem**, **Jog**, **Sketched bend**, **Corner closure**, **Convert to sheet metal**, **Lay flat**: Sheet metal (see workflows/partcraft/sheet-metal.txt) |
+| Surface modeling, freeform sculpting | The Form workspace and the surface features: Freeform shapes with Form, and surface features (see workflows/partcraft/form-surfaces.txt) |
+
+## History and parameters
+
+| The command you know | In PartCraft |
+|---|---|
+| The timeline, edit a feature, roll back | The history on the left, the rollback bar, **Suppress**: Change a part through its history (see workflows/partcraft/edit-history.txt) and Roll back and forward (see workflows/partcraft/rollback.txt) |
+| User parameters and equations | **Parameters**, linked with `=`: Drive a part with parameters (see workflows/partcraft/parameters.txt) |
+| Configurations, a design table | Configurations and design tables: Configurations and design tables (see workflows/partcraft/design-tables.txt) |
+| Open a STEP, IGES or other file | STEP opens as a solid body: Open a STEP file and build on it (see workflows/partcraft/import-step.txt). Many at once: Open many STEP files at once (see workflows/partcraft/open-many-step-files.txt). Meshes: Open an STL, OBJ or 3MF (see workflows/partcraft/open-meshes.txt) |
+| Insert a standard part | **Standard part**: Open a standard part (see workflows/partcraft/standard-parts.txt) |
+
+## Assemblies
+
+| The command you know | In PartCraft |
+|---|---|
+| New component, insert component | **Add copy** and **Insert** in an assembly: Build an assembly with joints (see workflows/partcraft/build-assembly.txt) |
+| Joint: rigid, revolute, slider, cylindrical, planar, ball, pin-slot | **Joint** with the same seven types, picked on flat faces |
+| Edit a component in place | **Edit part**, then **Back** |
+| Insert a sub-assembly, flexible or linked component | **Sub-assembly** in an assembly: Build an assembly with joints (see workflows/partcraft/build-assembly.txt) |
+| Gear, rack and pinion, screw and cam mates | **Couple** in an assembly: Build an assembly with joints (see workflows/partcraft/build-assembly.txt) |
+| Hole-based fastener insert: bolt, washers and nut in one step | **Fasten** in an assembly: Fasten a hole, and parts that snap into place (see workflows/partcraft/fasten-and-snap.txt) |
+| Mate references, parts that mate by themselves when dropped | **Remember this on** a joint's part, and the standard parts: Fasten a hole, and parts that snap into place (see workflows/partcraft/fasten-and-snap.txt) |
+| Weldment corner treatments: miter, butt, cope | **Corners** on a **Structural member**: Frames from steel sections (see workflows/partcraft/structural-members.txt) |
+| Export a robot description (URDF, MJCF, SDF) | **Export** › **Robot description (URDF, MJCF, SDF)**: Export an assembly as a robot description (see workflows/partcraft/export-robot.txt) |
+| Interference | **Clash**: Check an assembly for clashes and motion (see workflows/partcraft/check-assembly.txt) |
+| Clearance check, minimum gap between parts | **Assembly › Clearance** in an assembly (in the lab): Check clearance (see workflows/partcraft/check-assembly.txt) |
+| Tool access check, wrench clearance | **Socket reach** in an assembly: Can a socket reach it? (see workflows/partcraft/check-assembly.txt) |
+| Motion study | **Motion** and the joint's value sliders: Check an assembly for clashes and motion (see workflows/partcraft/check-assembly.txt) |
+| Exploded view, bill of materials | Exploded views and the parts list: Parts list, exploded views and moving parts (see workflows/partcraft/assembly-bom-explode.txt) |
+| Tolerance stack-up | **Stack-up** in an assembly |
+| Measure, mass properties | **Measure**: Measure distances, angles and mass (see workflows/partcraft/measure.txt) |
+
+## Drawings, studies and toolpaths
+
+| The command you know | In PartCraft |
+|---|---|
+| Drawing from a part | **Drawing**: Make a drawing with views, a section and GD&T (see workflows/partcraft/drawing-pdf.txt) |
+| Notes, leaders, tables, hatch, images, weld symbols on a drawing | The drawing's **Annotate** menu: Notes, tables, hatching, pictures and symbols (see workflows/partcraft/drawing-notes.txt) |
+| Assembly drawing, balloons, parts list, revision table | **Drawing sheet** in an assembly: Assembly drawings, balloons, parts list and revisions (see workflows/partcraft/assembly-drawing.txt) |
+| Export as STEP, STL, 3MF, FBX, DXF | **Export**: Export for printing, STEP and DXF (see workflows/partcraft/export-files.txt) |
+| Render a picture, materials and appearances, lighting, turntable | The Render workspace: Render a part or an assembly (see workflows/partcraft/render.txt) |
+| Manuals, animation | The Illustrate workspace: Start a manual in Illustrate (see workflows/partcraft/illustrate.txt) |
+| Simulation: stress, frequencies, thermal | The Simulation workspace: Check stress and deflection (see workflows/partcraft/simulation.txt) |
+| Generative design | The Generative workspace: Grow a shape from loads (see workflows/partcraft/generative-design.txt) |
+| Manufacture: toolpaths, G-code, post processors | The Manufacture workspace: Make toolpaths and G-code (see workflows/partcraft/manufacture.txt), Post processors you can edit (see workflows/partcraft/post-processors.txt) |
+| Scripts and the API | The Script workspace: Write and run scripts (see workflows/partcraft/craftscript.txt), and Scripts and the command line (see manual/partcraft/scripts-and-cli.txt) |
+
+Not every command has a twin. Where one is missing, What is not built yet (see manual/partcraft/not-built-yet.txt) says what to do instead today.

@@ -1,0 +1,55 @@
+# Lasso selection
+
+App: CadCraft · Kind: workflow · Knowledge pack 0.15.0 (release 0.15) · Source: help topic lasso-selection
+
+Summary: Press and drag a freehand outline round objects to select them, as a window, a crossing or a fence; switch with Space while you drag.
+Keywords: lasso, lassomode, drag, freehand, select, selection, window, crossing, fence, space, polygon, touch, pen, rectangle
+
+## What you will learn
+
+How to select objects by drawing round them, and how to get the rectangle back when you want it.
+
+## Draw a lasso
+
+1. Draw a few lines and circles close together.
+2. With no command running, press the mouse button on an empty spot, and drag round some of them, moving **right** first.
+3. Let go.
+
+Only the objects wholly inside the outline are selected. The outline is drawn solid while you drag: this is a window lasso.
+
+## Window, crossing and fence
+
+Which objects you get depends on the first move of your drag, and on Space:
+
+| You drag | Lasso | Selects |
+|---|---|---|
+| Right first | Window (solid outline) | Only objects **wholly inside** |
+| Left first | Crossing (dashed, green) | Objects inside **and** objects the outline touches |
+| Press Space while dragging | Window, then crossing, then fence | Fence (a dashed path, not closed): only objects the path crosses |
+
+1. Press on an empty spot and drag round some objects, moving **left** first. Everything the outline touches is selected too.
+2. Press Esc.
+3. Press and drag again; while still holding the button, press Space once. The outline turns into a crossing; press Space again for a fence.
+
+Shift while you let go takes the objects out of the selection instead (with "Clicking objects: Adds" in Settings).
+
+## Inside a command
+
+A lasso works wherever CadCraft asks `Select objects`: draw it, then press Enter to finish. `STRETCH` takes a crossing lasso as its window, so you can stretch an L-shaped part of a drawing in one go.
+
+`TRIM` and `EXTEND` use a drag differently: there it trims (or extends) every piece the path crosses. See Trim and extend (see workflows/cadcraft/trim-and-extend.txt).
+
+## The rectangle
+
+A click on empty space, a move, and a second click always draws the rectangle window (left to right) or crossing (right to left).
+
+To make a drag draw the rectangle again, open **Settings** › **CadCraft** › **Dragging to select** and choose **Rectangle**, or type `LASSOMODE`, then `0`. Type `LASSOMODE`, then `1` for the lasso. The choice is kept in this browser.
+
+> Only on a touch screen:
+> Drag a finger or a pen the same way. A tap still picks one object.
+
+## Common mistakes
+
+- **Nothing was selected.** The lasso was a window and nothing lay wholly inside. Start the drag to the left, or press Space while dragging.
+- **The drag moved a grip.** Pressing on a selected object's grip moves the grip. Start the lasso on an empty spot.
+- **Space ended the command.** Space switches the lasso only while the button is held down; otherwise it is Enter.

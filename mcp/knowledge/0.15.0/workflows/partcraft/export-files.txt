@@ -1,0 +1,247 @@
+# Export for printing, STEP and DXF
+
+App: PartCraft · Kind: workflow · Knowledge pack 0.15.0 (release 0.15) · Source: help topic export-files
+
+Summary: Export the part as STL or 3MF for 3D printing, as GLB, OBJ or PLY for web pages and renderers, as an exact STEP solid for other CAD and CAM programs, and a sketch or a flat face as DXF for laser and waterjet cutting.
+Keywords: export, save a package, package, zip, send to a supplier, share, save as, glb, gltf, obj, ply, web page, renderer, game engine, ifc, bim, property sets, stl, 3mf, 3d print, slicer, colors in 3mf, multi color print, multicolor, filament, one color, merge colors, filament number, face color, color a face, color one face, paint a face, step, stp, brep, opencascade, exact step, material in step, density, b-rep, ap242, ap214, cam, machine shop, milling, dxf, laser, waterjet, cnc, flat pattern, profile, mesh, faceted, template, full size, 1:1, print at 100 percent, tiled pdf, poster, registration marks
+
+Exports are copies in other formats. Keep the `.partcraft.json` file too: it is the only file PartCraft can open again and edit.
+
+All exports work on the part on screen, in millimeters (GLB is in meters, its format's rule). In an assembly, STL, 3MF, FBX, GLB, OBJ, PLY, STEP and Drawing (PDF) export the whole assembly instead: see Parts list, exploded views and moving parts (see workflows/partcraft/assembly-bom-explode.txt). To print the parts of an assembly, each lying on the bed, use **Parts for printing (assembly on the bed)…**: see Print the parts of an assembly (see workflows/partcraft/print-assembly-parts.txt). If there is no solid yet: "There is no solid to export yet."
+
+To check what you exported, compare the part with the file you wrote: Compare with a file (see workflows/partcraft/compare-with-a-file.txt).
+
+## Save a package: everything in one zip file
+
+To hand a design to a colleague or a supplier, choose **Export** › **Save a package…** (it is also in the command search). The window lists what can go in, with a tick for each kind and for each drawing, the size of each file and the total. Type a file name (it starts as `<name>-package.zip`) and choose **Save**. The zip is made on your computer and saved like any other export; nothing is uploaded.
+
+| In the zip | What it is |
+|---|---|
+| `<name>.partcraft.json` or `<name>.partcraft-asm.json` | The part or assembly, as **Save** writes it |
+| `parts/` | In an assembly: each part as a part file of its own, which opens by itself |
+| `drawings/` | Each drawing as a PDF: the part's own, each part's in an assembly, and the assembly drawing |
+| `linked/` | The files of linked sub-assemblies, when they are found |
+| `neutral/` | STEP, STL and 3MF copies, if you tick them. For an assembly: the whole assembly as STL or 3MF, and each part in `neutral/parts/` |
+| `CONTENTS.txt` | The package name, date, PartCraft version, units, a line for every file, and what was not included with the reason. It names the author only if the part's details have one |
+
+- Names inside the zip use plain letters, digits, spaces, `_`, `.` and `-`. Two parts with the same name get `-2`, `-3`.
+- A web page cannot read a file on your computer by its name. A linked sub-assembly's file goes in when it is in the project folder open in the Documents panel; otherwise it is listed under "Not included". If that file has changed since you inserted it, it still goes in, and the window and `CONTENTS.txt` say it has changed. The assembly file still holds the copy of its parts made when you inserted it.
+- One STEP file of a whole assembly needs the exact kernel. Without it, each part is written as its own STEP file.
+- While a large package is being made, the window counts the files; **Cancel** stops between two files and saves nothing.
+- A package is not opened as a whole: unzip it and open the files in it. Files that are not part of what is on screen are not collected.
+- It has not been tried with assemblies of several hundred parts.
+
+## Many files at once
+
+**File** › **Several files…** writes STEP, 3MF, STL, drawing PDF and DXF for many part and assembly files in one run: see Several files (see workflows/partcraft/several-files.txt).
+
+## Chord tolerance of a mesh export
+
+Beside **Curves**, in the part's properties (click empty space so nothing is selected), **Chord tolerance (mm)** sets how close the facets of an exported mesh must be: no curved face strays further than the value you type from the true surface. It applies to STL, 3MF, OBJ, GLB, PLY, FBX and faceted STEP, also on Export on every save, and to the same exports of an assembly. Empty the box to let **Curves** decide again.
+
+- The value is kept in this browser and used for every part. Typing it changes neither the view nor the saved part: the export is built from a copy.
+- The status bar says what was used, for example "Chord tolerance 0.05 mm: 100 facets per turn." A larger tolerance can use fewer facets than **Curves**, so the file is smaller.
+- The facet count comes from the largest radius, and is at least 16 and at most 512 per turn. When 512 is not enough, the status bar says so and gives the distance that was reached. Some faces are always made with a fixed number of facets; if those stray further, that is said too.
+- On free-form faces (from a spline) the distance is estimated, not measured.
+- With Exact Solids on, the tolerance goes to the exact kernel, which makes the facets itself.
+- Imported meshes are written as they are.
+- A large radius with a small tolerance takes longer to build and gives a larger file.
+
+## For 3D printing: STL or 3MF
+
+A part with cosmetic threads asks first whether to cut them in the file: see Cut cosmetic threads in the exported file only (see workflows/partcraft/threads.txt). STEP, OBJ, GLB, PLY and FBX ask the same.
+
+Bodies you marked as reference bodies (see workflows/partcraft/bodies.txt) are left out of every export here; a small window says how many and can include them this time.
+
+1. Optional: for smooth round surfaces, click empty space so nothing is selected and set **Curves** to **Fine (128 per turn)** or **Very fine (256 per turn)** in the right panel, or type a **Chord tolerance (mm)** (see below). STL and 3MF are always made of triangles.
+2. Choose **Export**, then **STL, for 3D printing** or **3MF, for 3D printing**.
+3. The file downloads. The status bar says, for example, "Exported Part1.stl (binary, mm, Z up, 1536 triangles)."
+
+**Colors in a 3MF.** A part that has a finish color (Render finishes) is written with that color, one named object for each body. An assembly is written as one named object for each part, with the part's finish color (or the color of the copy). A part opened from a STEP file with colors keeps one object for each color. A part with no chosen color is written as before, unless single faces have a color (below). Some slicers ask you to assign a filament to each object; the objects arrive named and separate.
+
+When there are colors to write, a **3MF colors** window opens first:
+
+- **Colors: keep** or **one color**. One color writes one plain object, as a part without colors is written.
+- The colors found, each with a swatch, the number of objects that have it (of triangles, when faces have colors) and a box for its name. The name you type (a filament, for example) goes into the file as the name of that color.
+- A **Filament** number for each color (1 to 32). The file lists its colors in that order; a number nothing uses is written as a gray placeholder, so later ones keep their place. Colors without a number take the lowest free ones, and two colors with one number print as one. The file only holds the order: check the assignment in your slicer.
+- **Merge close colors down to** 2 to 16 colors: a color joins the nearest one that stays, and the colors on the most objects stay.
+
+The choice of keep or one color, the number of colors and the filament numbers are remembered in this browser; names are not. A part also keeps its filament numbers in its own file (lab build): they are written when you close the window after changing one, or when you export, and one **Undo** takes the change back. Save the part to keep them. When you open the part elsewhere the file's numbers show first; a color the file does not name takes the number this browser remembers, if the file does not use it. An older PartCraft cannot open a part that holds filament numbers (**Save for 0.10** leaves them out). An assembly's numbers stay in this browser only. Export on every save and the assistant export ask nothing, and use the part's own numbers where it has them. A file saved with **Save as a web page** offers a 3MF of the shape only, without colors. A slicer project file with filament settings is not written.
+
+**Colors on single faces.** Click a face of a part and pick one of the filament colors under **Color** in the right panel, or any color with **Other color**; **No color** takes it off. Shift-click more faces to color them together. The color follows its face by name when the part changes, is saved in the part file, shows on the part and goes into the 3MF on that face's triangles. A face that is gone (its feature deleted or suppressed, or cut away) shows no color, and a line says how many; **Remove all face colors** is in the part's properties. STL, STEP, OBJ, GLB and the other formats, pictures from the Render workspace, the scale and split-for-printing exports and an assembly's 3MF do not carry face colors.
+
+Both formats are **Z up**, as printers and slicers expect. PartCraft's own world is Y up, so the export turns the part: what points up in PartCraft (square to the Top plane) points up in the slicer, and a part sketched on the Top plane lies flat on the bed. Set the final orientation in your slicer if needed.
+
+3MF is a newer, smaller format that slicers read with units included. Use STL if a program does not take 3MF.
+
+To check first that the part is closed, fits your printer's bed and stands on a flat face, use **Export** › **Check for 3D printing (STL or 3MF)…**: see Get a part ready for 3D printing (see workflows/partcraft/print-3d.txt).
+
+## For animation and game programs: FBX
+
+Choose **Export** › **FBX, with materials and names (.fbx)**. The file downloads and the status bar says, for example, "Exported Part1.fbx (FBX binary 7.4, millimeters, Y up, 12 triangles, with normals and a material)."
+
+- The file is **binary FBX 7.4**, in millimeters with the model's own numbers, **Y up** as PartCraft draws. The unit and the up axis are written in the file, so a program that converts to its own unit gets the right size.
+- A part is one named object with its normals (flat faces stay flat, round ones are smooth; sharp edges stay sharp) and one material named after the part's material, in a light steel gray. The part has no texture coordinates, and the file has none.
+- In an assembly it exports every placement as an object named after the instance, under one object named after the assembly. A part placed several times is one shared shape.
+
+## For web pages, renderers and game engines: GLB, OBJ or PLY
+
+Choose **Export**, then **GLB (glTF), for web pages and game engines (.glb)**, **OBJ, for renderers and other 3D programs (.obj)** or **PLY, for scanning and research tools (.ply)**. The file downloads and the status bar says, for example, "Saved Part1.glb: 12 triangles (meters, the glTF unit; Y up)." All three are **Y up**, as PartCraft draws.
+
+| Format | Units | Holds |
+|---|---|---|
+| GLB | meters (the glTF rule), so a 40 mm box is 0.04 in the file | Names, placements, one plain color per object, normals |
+| OBJ | millimeters | Names, shapes where they are placed, normals; colors when there are two or more |
+| PLY | millimeters | One mesh: points, triangles and a color per point |
+
+- A part is one object with the part's name and the color of its finish (set in the Render workspace (see workflows/partcraft/render.txt); without one it follows the material, else a neutral gray). Bodies you have set to leave out of exports are left out.
+- In an assembly, every shown part is its own object, named after it, where the assembly puts it. A color you gave one copy wins over its part's finish. **Hidden parts are left out**, and the status bar says how many. In GLB, copies of one part share one shape.
+- An **OBJ** with two colors or more downloads as a zip holding the `.obj` and its `.mtl` (the colors): unzip it and keep the two together. With one color it is the `.obj` alone, with no material, so that color is not carried. Use GLB if it must be.
+- In GLB and OBJ, flat faces stay flat, round ones are smooth and sharp edges stay sharp. PLY has no normals: the program that reads it works them out. PLY is one mesh, and the object names are only comments in its header.
+- OBJ and PLY do not say their unit. If the other program asks, answer millimeters. ModelCraft does not ask: it reads their numbers as meters (and PLY as Z up), so take **GLB** to ModelCraft.
+- One body alone: with two or more bodies, choose OBJ, GLB or PLY in that body's **Export…** menu in the body list (Bodies (see workflows/partcraft/bodies.txt)). It is written in the part's color.
+- Textures, gloss, metal and glass looks, and motion are not written.
+- The files have not been tried in every viewer, renderer or game engine.
+
+## For other CAD programs: STEP
+
+Choose **Export**, then **STEP AP242 (exact solid)**. It writes the part as one exact solid, in millimeters, turned to Z up. Round faces are written as true cylinders, cones, spheres and tori, with true circles for their edges, so the other program can pick a hole as a hole. A body opened from a STEP file keeps that file's flat faces, cylinders, cones, spheres and tori, so they go out exact too. Faces with no such surface (the side of a spline, a modeled thread, a body from an STL, OBJ or 3MF mesh, a STEP file's spline, swept and revolved faces) stay flat facets in the same solid, and the status bar says how many. The status bar says, for example, "Exported Flange.step (AP242, exact solid, mm, Z up): 14 faces on their true surfaces (10 cylindrical, 1 conical, 0 spherical, 0 toroidal), 0 fitted edge curves." It holds the solid only: no history, no sketches, no drawing. If the other program reads only AP214, choose **STEP AP214 (exact solid)**: the same solid in that older schema.
+
+What is exact and what is not:
+
+- Flat faces, cylinders (holes, bosses, fillets on straight edges), cones (countersinks, tapers), spheres and tori are exact, and so are their straight, circular and elliptical edges. The **Curves** setting does not change them.
+- Where two round faces cross (a hole drilled across a shaft), the edge is a smooth curve fitted to both surfaces to within 0.00001 mm; "fitted edge curves" counts them.
+- A closed cavity inside the part is written as a void of the solid. Several separate bodies are written as several solids.
+- An assembly is not written as exact STEP yet: export each part.
+
+It was checked by reading the files back in OpenCascade, which reports valid solids with the volumes worked out by hand. It has not been opened yet in every CAD or CAM program; if one refuses a file, **STEP (faceted, mesh kernel)** writes the same shape as flat faces (in PartCraft's own axes, Y up), and please tell us through **Help** › **Report a problem**.
+
+For machining, the Manufacture workspace also writes the exact solid in the setup's own work coordinates: see Make toolpaths and G-code (see workflows/partcraft/manufacture.txt).
+
+## Material and density in a STEP file (0.15, in the lab)
+
+A part's material and its density can travel in the STEP file, so whoever opens it in PartCraft gets the mass at once.
+
+1. In the Part panel, choose a **Material**.
+2. Choose **Export**, then **STEP AP242 (exact solid)** or **STEP AP214 (exact solid)**. The status bar adds, for example, "With material Steel (A36)."
+3. Open the file (see workflows/partcraft/import-step.txt): the Open box names the material and density, and the part takes them.
+
+The file holds a material designation on the product definition, a "material name" property, and a "density" property in kg/m³ with its unit written out (mass in kilograms, length in meters to the power of minus three). Steel at 7.85 g/cm³ is written as 7850. A part with no material gives the same file as before.
+
+The limits:
+
+- The STEP files made by **Save a package…**, **Several files…**, **STEP (faceted, mesh kernel)** and the Manufacture workspace's **Exact STEP (work coordinates)** do not carry the material. Use the two exports above. (The package also holds the part file, which keeps the material.)
+- One material for the part. Assemblies are not written as exact STEP, and a different material for each solid is not kept.
+- Stiffness, strength and thermal values are not written.
+- Reading the material back has been tried only with files PartCraft wrote. It has not been tried in other CAD programs or checked with an outside STEP reader.
+
+## For programs that read IGES
+
+Choose **Export**, then **IGES (.igs)**. PartCraft makes the part's STEP, the conversion engine writes it as IGES and reads the file back, and the status bar says whether the faces and the volume match: see Save IGES (see workflows/partcraft/open-other-cad-files.txt).
+
+## For other CAD programs, in their own formats
+
+**Export** writes **FreeCAD (.FCStd)**, **SolidWorks part (.sldprt)**, **Fusion design (.f3d)**, **Rhino (.3dm)** and **USD with B-rep data (.usda)** from the part as it is (lab build). SolidWorks and Fusion files have not been opened in those programs yet: if you try one, please [tell us whether it opened](https://getcadcraft.com/share-testfiles?tag=cvt-write). What was checked, and how: Save other CAD formats (see workflows/partcraft/open-other-cad-files.txt).
+
+## For OpenCASCADE-based programs: BREP
+
+Choose **Export**, then **BREP (OpenCASCADE B-rep)**. It writes the same exact solid as the STEP above as OpenCASCADE's own text B-rep (`.brep`), in millimeters, Z up, with the curves on every face and the seams that format needs. Open and save an OpenCASCADE BREP file (see workflows/partcraft/brep-files.txt) says what it holds and how it differs from STEP.
+
+## For BIM programs: IFC with every property
+
+Choose **Export**, then **IFC 4 (with every property)**, and pick the **IFC version**: **IFC 4.3 (ADD2)** or **IFC4 (ADD2 TC1)** (the last pick is highlighted; the Variant pack has the same pick). IFC 4.3 is written as IFC4, then moved to 4.3 with every value checked against the 4.3 schema; the status bar says how many notes the move had and shows the first few. It writes the part as an IFC 4 element for building and plant models, its shape as triangles (Z up, millimeters), with what PartCraft knows about it as property sets:
+
+| Property set | Holds |
+|---|---|
+| **PartCraft_Part** | Name, material and its density, the active configuration, how many bodies; in an assembly also the part number and description |
+| **PartCraft_Parameters** | Every parameter of the part with its value; a formula's expression and a note are in the property's description |
+| **PartCraft_TitleBlock** | The drawing's title block fields you filled in (title, drawing number, revision, company, drawn, checked and approved by, date, finish, general tolerance) and the sheet size |
+| **Qto_BuildingElementProxyQuantities**, **PartCraft_Quantities** | Volume, surface area, mass (with a material) and the overall size |
+
+The material is attached as an IFC material, and the drawing number is the element's tag. In an assembly, each part is written once as a type holding its properties, and each copy is placed where the assembly puts it with its own values in **PartCraft_Instance**: its name, its item number in the bill of materials, and whether it is the grounded part.
+
+## For laser, waterjet or CNC profiles: DXF
+
+Two kinds of DXF, in version R12 (which every CAD and CAM program opens) or DXF 2000 (**DXF 2000** in the Export menu, which writes true splines and polylines for newer programs; a flat pattern has its own **Save DXF 2000**):
+
+### A sketch
+
+1. Select the sketch in the history (or have it open).
+2. Choose **Export**, then **DXF of the sketch or flat face**. (The sketch's right panel also has **Export as DXF**.)
+
+You get `<part> - <sketch>.dxf` in the sketch's own coordinates: lines, true arcs and circles on layer **PROFILE**, construction geometry on **CONSTRUCTION**, loose points on **POINTS**.
+
+### A flat face of the solid
+
+1. Click a flat face in the view (for example the top of a plate with holes).
+2. Choose **Export face as DXF** in the right panel, or **Export**, then **DXF of the sketch or flat face**.
+
+You get `<part> - face.dxf`: the face's outline and every hole in it. A round hole (a whole circle where a cylinder meets the face: a drilled hole, or a hole of an opened STEP file) is written as a true circle with the hole's own center and radius. Every other outline is a closed polyline, and its round edges (fillet corners, slots, arcs) are their facets, so set **Curves** to Fine first if the cutter follows them closely. The status bar says how many outlines, how many of them are true circles, and the face's area.
+
+If neither a sketch nor a flat face is selected: "Open or select a sketch, or pick a flat face, to export DXF."
+
+### SVG, a top view, and stencil bridges
+
+**Export** › **Outline for a laser (SVG, DXF)…** (also the button **Outline for a laser…** on a picked flat face) saves a sketch, a flat face or the top view of the part as SVG or DXF, with optional stencil bridges for letters and other pieces that must not drop out: see Cut an outline with a laser: SVG, DXF and stencil bridges (see workflows/partcraft/laser-cutting.txt).
+
+## Flat parts as DXF, one file per part
+
+For a plywood or sheet assembly that goes to a router or a laser. **Export** › **Flat parts as DXF…** works on the open assembly (every part) or on the open part.
+
+1. The window lists each flat part with its thickness, quantity and size. A part is flat when its two largest faces are flat, parallel and face away from each other, and every other face is a wall square to them or a pocket floor parallel to them. Parts that are not flat (a turned knob, a part with sloping or curved faces, a block as thick as it is wide) are listed under **Not flat, left out**; none is dropped silently.
+2. Choose **Millimeters** or **Inches**.
+3. Tick **Add corner relief to inside corners** and type the **Cutter diameter** if the cutter is round (see below).
+4. Choose **Download**. You get `<name> - flat parts.zip`.
+
+The zip holds one DXF per different part, named by the part's name (characters a file name cannot hold become `_`; two different parts of one name are numbered), and `parts.csv` with the columns file, name, thickness, material, quantity, width and height. Equal parts are written once, with their quantity. Each file is drawn looking at the part's large face, with the lower left of the outline at 0, 0:
+
+| Layer | What is on it |
+|---|---|
+| **CUT** | the outline and every hole that goes right through, as closed polylines; a hole that is one round circle is a true circle |
+| **POCKET_3.00** | the outline of each pocket floor, on a layer named by its depth (so a 3 mm deep pocket is on POCKET_3.00; in inches the depth has three decimals) |
+
+Arcs stay arcs: a rounded corner is an arc segment of the polyline, a round hole is a circle. When pockets are cut into only the far face, the file shows that face; when both faces have pockets, the second face is a second file `<name>-back.dxf`, seen from that face (mirrored).
+
+The relief option adds a round relief of the cutter's size to every inside corner of the outline, the holes and the pocket outlines that has none, found the same way as for Corner relief (see workflows/partcraft/corner-relief.txt). The files then differ from the modelled shape. Corners already rounded, and corners with no room for the relief, are left as they are; the window counts both. A part that arrives in an assembly without its face list (a part with reference bodies left out) is written without reliefs.
+
+Not in this command: nesting parts on a sheet (see Nest flat parts on sheets (see workflows/partcraft/nest-flat-parts.txt)), bent or curved parts, bevelled edges. Pockets on both faces of one part are written as two files and were not checked against a real cutter.
+
+## A template at full size, over several pages
+
+For a flat outline you want on the material itself (foam, card, sheet metal to mark out): print it at 1:1 on your own printer and tape the pages together.
+
+1. Select the sketch in the history (or have it open), or click a flat face. For a sheet metal part nothing needs selecting: the flat pattern is offered.
+2. Choose **Export**, then **Template at full size (tiled PDF)…**.
+3. Choose **What to print**, the **Paper** and its **Orientation**, the **Page margin (mm)** (8 to 50) and the **Overlap (mm)** (0 to 50) that neighbouring pages share. The line below says how big the outline is and how many pages it takes, for example "4 × 2 = 8 pages of A4 (297 × 210 mm)". **Leave out empty pages** drops pages with no line on them, including a page that lies wholly inside the outline.
+4. Press **Save PDF**. You get `<part> - template.pdf` (more than 200 pages is refused).
+5. Print at **100 %**, not "fit to page", and measure the ruler on page 1: it must be 100 mm.
+6. Cut along the dashed trim lines, match the crosses in the circles, and tape.
+
+Each page carries its name (the row letter, then the column number: A1, A2, B1) and "page k of n"; page 1 also has the ruler and a small map of the pages. The outline is drawn as a solid line, a flat pattern's bend lines as dash-dot. A sketch's construction geometry and loose points are not printed. Round edges are drawn as short straight pieces within 0.005 mm of the true curve; a face's round edges that are not whole circles are the face's own facets, as in the DXF. Bend notes are not written on the template.
+
+The window starts at A4, landscape, a 10 mm margin and a 10 mm overlap. It keeps your choices until you close the page. Saving a template changes nothing in the part.
+
+**Try it:** draw a rectangle 600 × 60 mm in a sketch, select the sketch and open the window. It reads "3 × 1 = 3 pages of A4 (297 × 210 mm)" after the outline's size. Save, print the three pages at 100 %, and check the ruler before you cut.
+
+## A drawing
+
+A drawing sheet is saved as PDF, or as **SVG**, **DXF** or **DWG** at full size: see Make a drawing sheet (see workflows/partcraft/drawing-pdf.txt).
+
+## The path of a moving point
+
+A path kept from a motion study is saved from its own panel as DXF, CSV or SVG: see Keep the path of a point (see workflows/partcraft/check-assembly.txt).
+
+## Export on every save
+
+Export menu › **Export on every save…** keeps the files a shop or a slicer takes from the part no older than the part. Tick **Also write on every save**, then the formats: STEP, STL, 3MF, the drawing PDF, and the DXF of the part's first sketch. Each format is written with the settings its own Export menu entry uses when you run it, with no question asked (reference bodies are left out). The **File name** takes `{name}` and `{sheet}`: `{name}-{sheet}` gives `Bracket-Sheet1.pdf`.
+
+After every Save (Ctrl+S, not the automatic copy) the files are written again beside the part, and a line under Save says what was written and how long it took: "Also wrote: part.step, part-Sheet1.pdf (1.2 s)". A format that fails says why on that line; the part itself is always saved first and never fails because of an export. **Switch off** on the line turns the setting off in one click; Save then writes only the part.
+
+- In Studio the files go in the folder you saved the part in; save the part to a file first.
+- In a browser that keeps a folder (Chrome, Edge) you pick the folder once per session, and again after you reload the page. Other browsers cannot write beside the part: use Studio.
+- The setting is kept in the part file, so it is still on when you reopen the part. A part file with it on needs this version or a newer one.
+- Files with the same name are replaced. An assembly is not covered.
+
+## Formats not available
+
+Parasolid is not exported. DWG is written as a drawing sheet only (from the drawing, or in a variant pack (see workflows/partcraft/variant-pack.txt)), not as a 3D part. See File formats (see manual/partcraft/file-formats.txt). For one file that someone without PartCraft can open, resize and download from, see Save a part as a web page (see workflows/partcraft/save-as-web-page.txt).

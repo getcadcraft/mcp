@@ -1,0 +1,65 @@
+# BimCraft assistant recipes
+
+App: BimCraft · Kind: workflow · Knowledge pack 0.15.0 (release 0.15) · Source: the prompt starters of the app's skill packs
+
+Summary: Requests that are tested with every build, each with the tool calls an assistant makes for it.
+
+## Describe the house
+
+Say what levels, walls, doors and windows a model has.
+
+Ask: What levels, walls, doors and windows does {{file}} have?
+
+The calls an assistant makes (tested with the examples of skill pack bimcraft-residential):
+
+1. `ifc_open` {"path":"house.ifc"}
+2. `model_describe` {"doc":"$o.doc"}
+
+## List the doors
+
+List every door of a model.
+
+Ask: List every door in {{file}}.
+
+The calls an assistant makes (tested with the examples of skill pack bimcraft-residential):
+
+1. `ifc_open` {"path":"house.ifc"}
+2. `ifc_query` {"doc":"$o.doc","class":"IfcDoor","limit":50}
+
+## Make a room
+
+Start a model with a closed room of four walls and save it.
+
+Ask: Make a new model with a {{width}} x {{depth}} mm room and save it as {{out}}.
+
+The calls an assistant makes (tested with the examples of skill pack bimcraft-residential):
+
+1. `ifc_new` {}
+2. `walls_add` {"doc":"$n.doc","points":[[0,0],[6000,0],[6000,4000],[0,4000]],"closed":true}
+3. `ifc_save` {"doc":"$n.doc","path":"room.ifc"}
+
+## A room with a window
+
+Make a room and put a window in its first wall.
+
+Ask: Make a {{width}} x {{depth}} mm room, put a window in its first wall and save it as {{out}}.
+
+The calls an assistant makes (tested with the examples of skill pack bimcraft-residential):
+
+1. `ifc_new` {}
+2. `walls_add` {"doc":"$n.doc","points":[[0,0],[6000,0],[6000,4000],[0,4000]],"closed":true}
+3. `opening_add` {"doc":"$n.doc","wall":"$w.walls.0","kind":"window"}
+4. `ifc_save` {"doc":"$n.doc","path":"room.ifc"}
+
+## A room with a floor
+
+Make a room and add a floor slab under it.
+
+Ask: Make a {{width}} x {{depth}} mm room with a floor and save it as {{out}}.
+
+The calls an assistant makes (tested with the examples of skill pack bimcraft-residential):
+
+1. `ifc_new` {}
+2. `walls_add` {"doc":"$n.doc","points":[[0,0],[6000,0],[6000,4000],[0,4000]],"closed":true}
+3. `floor_add` {"doc":"$n.doc","points":[[0,0],[6000,0],[6000,4000],[0,4000]]}
+4. `ifc_save` {"doc":"$n.doc","path":"room.ifc"}

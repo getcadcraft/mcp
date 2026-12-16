@@ -45,6 +45,9 @@ Keep folders out of `--root` when that matters.
     cadcraft convert bracket.partcraft.json bracket.usdz
     cadcraft convert linkage.partcraft-manual.json linkage.pdf
     cadcraft count kitchen.dwg --block SHELF-18X48 --sheet K-101
+    cadcraft query house.ifc --class IfcWall --where Pset_WallCommon.IsExternal=true
+    cadcraft props house.ifc 3bb6Xoydz179JpRYcr31QX
+    cadcraft bim --step element_set guid=3bb6Xoydz179JpRYcr31QX attribute=Name value="Garden wall" --from house.ifc -o new.ifc
     cadcraft tools
 
 `--json` on any command; exit codes 0 ok, 1 problems, 2 bad usage. `cadcraft tools` lists every tool and which ones need the app

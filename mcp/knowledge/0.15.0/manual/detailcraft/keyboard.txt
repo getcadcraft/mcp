@@ -1,0 +1,128 @@
+# Keys and mouse actions
+
+App: DetailCraft · Kind: manual · Knowledge pack 0.15.0 (release 0.15) · Source: help topic keyboard
+
+Summary: Every keyboard shortcut and mouse, trackpad and touch action in DetailCraft, from the code.
+Keywords: keyboard, shortcuts, hotkeys, keys, mouse, trackpad, touch, ctrl, command, cheat sheet
+
+How keys are written in this help: Keys, mice and trackpads (see manual/basics/keys.txt). On a Mac, Ctrl (Cmd on a Mac) is the Command key; elsewhere it is Ctrl.
+
+## Tools
+
+These work when the cursor is not in a text or number field.
+
+| Key | Does |
+|---|---|
+| V | **Select** |
+| B | **Beam** |
+| C | **Column** |
+| R | **Brace** |
+| P | **Plate** |
+| F | **Footing** |
+| S | **Stair** |
+| M | Move the selection by picking two grid intersections (Select by window, move, rotate, mirror, change many (see workflows/detailcraft/select-and-change.txt)) |
+| Esc | Drop a selection window being dragged, or put dragged parts back; cancel a move, the first point of a beam, brace or plate, or a paste; press again to go back to **Select**; in **Select**, clear the selection. With the **More** menu open, close it |
+| Delete or Backspace | Delete the selection (everything selected, in one undo step) |
+
+## File and edit
+
+| Key | Does |
+|---|---|
+| Ctrl+S (Cmd+S on a Mac) | Save the model (download). Works even while typing in a field |
+| Ctrl+O (Cmd+O on a Mac) | Open a model. Works even while typing in a field |
+| Ctrl+Z (Cmd+Z on a Mac) | Undo (outside text fields; inside one it undoes your typing) |
+| Ctrl+Y (Cmd+Y on a Mac) or Ctrl+Shift+Z (Cmd+Shift+Z on a Mac) | Redo |
+
+## Copy and paste
+
+These work when the cursor is not in a text or number field (there they copy, paste and select your text as usual). Each paste, cut, duplicate or delete is one undo step. More: Copy, paste and duplicate (see workflows/detailcraft/copy-paste.txt).
+
+| Key | Does |
+|---|---|
+| Ctrl+C (Cmd+C on a Mac) | **Copy** the selected members and footings (with their holes, copes and connections) |
+| Ctrl+X (Cmd+X on a Mac) | **Cut**: copy the selection, then delete it |
+| Ctrl+V (Cmd+V on a Mac) | **Paste**: the copy follows the pointer; click a grid intersection for it |
+| Ctrl+Shift+V (Cmd+Shift+V on a Mac) | **Paste in place**: at the coordinates it was copied from |
+| Ctrl+D (Cmd+D on a Mac) | **Duplicate**: a copy at once, moved by the offset in DetailCraft settings (see manual/detailcraft/settings.txt) |
+| Ctrl+A (Cmd+A on a Mac) | **Select all**: every member, connection and footing |
+| Esc | **Select none** |
+
+If you have selected text on the page (in a report table, say) and nothing in the model, Ctrl+C (Cmd+C on a Mac) copies the text, as usual.
+
+**New**, **Sample** and the exports have no keys; use the toolbar.
+
+None of these keys do anything while a dialog (the shop drawing preview or a question) is open.
+
+## Fields and panels
+
+| Key | Does |
+|---|---|
+| Enter or Tab | Apply a typed value (each change is one undo step) |
+| Enter in a **Grids**, **Levels**, **Custom profile**, hole or cope field | The same as choosing that form's button |
+| Left Right | Move between the **Problems**, **Bill of materials** and **Bending schedule** tabs when a tab has focus |
+| Esc | Close the shop drawing preview or a question dialog (the same as **Cancel**) |
+
+## Screen and help
+
+| Key | Does |
+|---|---|
+| Ctrl+Shift+F | Cycle normal, full screen, full screen with the bars hidden. Control on every computer, a Mac included |
+| Ctrl+, (Cmd+, on a Mac) | Open **Settings** (DetailCraft settings (see manual/detailcraft/settings.txt)) |
+| Esc | Leave full screen |
+| F1 | Open this help |
+
+## Mouse
+
+| Action | In 3D | In Plan and Elevation |
+|---|---|---|
+| Click | Select a part, or place at the nearest intersection when a placing tool is on (or paste there while pasting) | The same |
+| Shift, Ctrl or Ctrl (Cmd on a Mac) and click | Add the part to the selection, or take it out | The same |
+| Press on a selected part and drag | Move the selection across the level; with Ctrl (Cmd on a Mac) held, up and down | Move the selection (in an elevation: along it and up and down) |
+| Drag with the left button | Turn the model | With **Select**: a selection window (to the right: wholly inside; to the left: touching). While placing: pan |
+| Shift and drag with the left button | With **Select**: a selection window, added to the selection. While placing: pan | With **Select**: a selection window, added to the selection |
+| Ctrl or Ctrl (Cmd on a Mac) and drag with the left button | Pan | Nothing |
+| Drag with the right button | Pan | Pan |
+| Wheel | Zoom toward the middle of the view | Zoom |
+| Drag with the middle button | Zoom | With **Select**: pan. Otherwise zoom |
+| Drop a `.detailcraft` file on the app | Open it | Open it |
+
+A click only counts if the pointer moves less than about 5 pixels between press and release; a longer movement is a drag.
+
+## Trackpad
+
+| Action | Does |
+|---|---|
+| Two-finger swipe up or down, or pinch | Zoom |
+| Press and drag | Turn (3D) or pan (Plan and Elevation) |
+| Shift and press and drag | Pan in 3D |
+| Two-finger click | Right-click (there is no menu in the view) |
+
+## Touch
+
+On a tablet or a touch screen:
+
+| Action | Does |
+|---|---|
+| Tap | Select a part, or place at the nearest grid intersection when a placing tool is on (a tap within about a finger's width of it counts) |
+| Long press on a part | Add it to the selection, or take it out (what Shift+click does with a mouse) |
+| One finger on a selected part, then drag | Move the selection, snapping onto grid intersections |
+| One finger elsewhere | Turn the model (3D) or pan (Plan and Elevation) |
+| Two fingers | Pinch to zoom, move together to pan |
+
+Buttons, lists and fields are larger when the screen is touch only. Selection windows need a mouse; with fingers, tap and long-press.
+
+## Keys the browser keeps
+
+Some shortcuts belong to the browser and no page can use them, for example Ctrl+W (Cmd+W on a Mac) (close tab), Ctrl+T (Cmd+T on a Mac) (new tab) and Ctrl+N (Cmd+N on a Mac) (new window). If Ctrl+Y (Cmd+Y on a Mac) opens your browser's history instead of redoing, use Ctrl+Shift+Z (Cmd+Shift+Z on a Mac).
+
+Shortcuts reach DetailCraft only when the page has the keyboard. If a key does nothing, or the browser acts on it instead, click an empty part of the DetailCraft window first (for example after typing in the address bar).
+
+## Where Move lives
+
+There is no Move command: select a part and drag it across the level (hold Ctrl (Cmd on a Mac) to drag up and down), or edit its **Start** and **End** in **Properties**.
+
+## When the working card is up
+
+While the working card is on screen, Esc does what its Stop button does: it stops that job (the newest card, if several are up). It does nothing to a card that has no Stop button, and a text box or a dialog that has the focus keeps its own Esc. Work that never opens the card is not covered.
+
+Some long jobs that run in the background, such as reading a Revit or STEP file with its add-on, also have a **Hide** button on the card. Press it to keep working: the card becomes a small pill at the bottom right that says how many jobs run, with the newest one's name and progress. Press the pill (or reach it with Tab and press Enter) to list the jobs, each with **Stop** where it can be stopped, and **Show** to bring its card back. Esc closes the list and never stops a hidden job. When a hidden job ends, is stopped or fails, a short note says so, and the sound for long jobs plays if you turned it on in Settings. A job that needs the whole window has no **Hide**.

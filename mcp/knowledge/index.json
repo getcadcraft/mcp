@@ -1,0 +1,16 @@
+{
+ "format": "cadcraft-knowledge-packs",
+ "formatVersion": 1,
+ "versions": [
+  {
+   "version": "0.15.0",
+   "channel": "release",
+   "release": "0.15",
+   "date": "2026-12-16",
+   "documents": 1110,
+   "index": "0.15.0/index.json",
+   "readme": "0.15.0/README.txt",
+   "zip": "0.15.0/cadcraft-knowledge-0.15.0.zip"
+  }
+ ]
+}

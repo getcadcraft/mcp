@@ -1,0 +1,81 @@
+# Grids and columns
+
+App: BimCraft · Kind: workflow · Knowledge pack 0.15.0 (release 0.15) · Source: help topic grids-and-columns
+
+Summary: Lay out grid lines with numbered and lettered bubbles, by spacing or one by one, draw walls and columns along them, and see them on plans, elevations and sections.
+Keywords: grid head, level head, section head, section mark, head type, grid type, level type, section type, hexagon, grid, grids, grid line, column grid, axis, axes, bubble, gridline, scope box, show in, structural grid, 1 2 3, A B C, column, columns, pillar, post, snap, IfcGrid, IfcColumn
+
+## What you'll do
+
+Set out a building on a grid, then draw walls and place columns along its lines.
+
+## Place a whole grid
+
+1. Turn on **Draw**, then choose **Build** › **Grid**.
+2. Click **Place a grid…**. Say how many **numbered lines** (1, 2, 3…) and **lettered lines** (A, B, C…) you want and how far apart. Type one spacing, or several separated by commas for uneven bays (for example `20', 24', 20'`). **Past the last lines** is how far each line runs beyond the outer lines of the other kind, and **Turned (degrees)** turns the whole grid.
+3. Click **Place it**, then click where the first crossing (1 / A) goes. The preview follows the pointer.
+
+Numbered lines run up the plan and are spaced across it; lettered lines run across the plan and are spaced up it. Letters skip I and O, as on drawings, so they are never read as 1 and 0.
+
+## Draw grid lines one by one
+
+With **Grid** on, click where a line starts and where it ends. It gets the next label of the lines it runs along (after 3 comes 4; after B comes C). Press Esc to stop.
+
+## Change a grid line
+
+With **Grid** on, click a line to pick it. Type a new **Label** and press Enter, or click **Delete this line** (or press Delete). **Bubbles** puts the bubbles at both ends, at the start or end of each line, or nowhere. Each change is one step: Ctrl+Z (Cmd+Z on a Mac) takes it back.
+
+## Pick, move and delete grid lines on the plan
+
+You do not need the **Grid** tool for this. With **Select** on, click a grid line to pick it (a line from another program cannot be picked). Hold Shift and drag a box to pick several: left to right picks the lines and walls that sit wholly inside, right to left picks everything the box touches. To drag a box without Shift, as in other CAD programs, set **Settings** › **BimCraft** › **Drag on empty space in the plan** to **Selects (window or crossing)**; you then pan with the middle or right mouse button, or hold Space and drag.
+
+To line up the next grid line with the ends of the first one, turn on **Tracking** (the bullseye button on the plan's toolbar, or F11 over the plan), rest the pointer on an end of the first line until a small cross shows, then move along: a dotted line runs through that end and the pointer snaps to it. This works while you drag a grid line's end handle too: rest on a wall end or another grid end, move, and the end you hold lands exactly on the dotted line.
+
+- **Move it:** drag the middle handle and the line slides square to itself, or drag an end handle to make it longer or shorter. Walls locked to the line (see Wall tools (see workflows/bimcraft/wall-tools.txt)) move with it. While a line is picked, dimensions show its distance to the line on each side: click one, type the spacing you want (for example `2500` or `8'-3"`) and press Enter. That line moves square to itself, the other lines stay, and walls locked to it follow. Esc leaves the figure as it was. It is one undo step. The **Move** tool moves picked lines too, and with C (Copy) it makes a new line with the next label.
+- **Change it in **Properties**:** the label, the distance from its neighbor, a move square to the line, and its length.
+- **Delete it:** press Delete, or use **Edit** › **Delete**. Each change is one step: Ctrl+Z (Cmd+Z on a Mac) takes it back.
+- The ends of grid lines can be snapped to, and the Wall and other drawing tools can track from them (the Tracking button on the model bar).
+
+## Your own grid, level and section heads
+
+A head is the figure at the end of a line. Out of the box a grid line has a round bubble, a level a small triangle with its name and height, and a section line its letter. You can draw your own and give it to a **type**. For a worked example with pictures, see Draw your own grid heads (see workflows/bimcraft/draw-your-own-grid-heads.txt).
+
+1. Draw the head (see Edit a family (see workflows/bimcraft/family-editor.txt)): in **Build** › **Families…** click **New family** and choose the category **Annotation head**. In the PRO-cad1 Ribbon layout the families open from **Insert** › **Load Family**.
+2. Click **Head types…**. It is also beside **Place a grid…**, in the **Families…** list and in the **Properties** of a grid line or a section line.
+3. Choose **Grid**, **Level** or **Section**, type a **Type name**, pick the head at each end (**Built-in**, **None** or one of yours) and click **Add the type**.
+4. Under the list of lines, set each line's type, or all of them with **Set all to…**. A picked grid line also has **Grid type** in **Properties**, a section line **Section type**.
+
+A grid type also sets the **Line pattern**, an **Own color** (for the line and its heads) and a **Gap in the middle** in paper millimeters. A type's heads take the place of the **Bubbles** setting for its lines. Change a type and every line that uses it changes; delete it and its lines go back to the built-in heads.
+
+The heads are drawn upright at their paper size on plans, on elevations and sections on the sheets, in PDF, and in DXF and DWG. On an elevation or section a grid line shows one head, on top: the type's head at the end, or at the start when there is none at the end. Level heads show on the elevations and sections of the sheets. A section type's heads replace the letters at the two ends of the line; the arrows stay, so you can still see which way it looks. On a placed elevation marker the head at the start replaces the circle and number.
+
+The types are kept in the IFC file, in a property set of the project. The grid itself is written as before, so other programs show their own heads. Door and window tags and the four built-in elevation marks keep their shapes.
+
+## Show a grid line in one area only
+
+A building with wings often has grid lines that belong to one wing. Draw a scope box around the wing (see Views and sheets (see workflows/bimcraft/views-and-sheets.txt)), pick the grid line and choose the box under **Show in** in **Properties**, or tick the line in the box's own settings. The line then stops at the box on the plans of the box's levels, and in sections and elevations that crop from a box.
+
+## Draw along the grid
+
+The **Wall** tool, the **Column** tool and the other drawing tools snap to grid lines and to where they cross (the snap mark is a small circle with a cross).
+
+**Columns:** choose **Build** › **Column**, pick the shape (rectangular, round or a **steel section**), the size, and whether the column runs **to the level above** or to a fixed height, then click. For a steel section, pick the family (W, HSS, IPE, HEA, HEB, UB, UC and the others in the section catalog) and then the size; for a rectangular or round column, choose concrete or timber. **Base** is where the column starts, measured from its level: type `-300` to start it 300 mm below the floor, on a footing (see Pad footings, pile caps and piles (see workflows/bimcraft/footings-and-piles.txt)). **At every grid crossing** places a column at each crossing that has none yet. Click a column to change its shape, section, material, size, height, **Base offset** or **Top offset** in **Properties**; Delete removes it. Beams between the columns are drawn with **Build** › **Beam** (see Beams (see workflows/bimcraft/beams.txt)). Columns that run to the level above follow it when its height changes.
+
+## Show on levels: columns that run through several levels
+
+A column belongs to the level it starts on, and until you choose otherwise only that level's plan shows it. Pick a column that runs up past another level and Properties has **Show on levels**: **Every level it passes**, **Home level only**, or **Chosen levels** with a tick for each level it passes. **Drawn there as** sets the look on those plans:
+
+- **Lighter** (what you get when you do not choose): filled faintly, not picked there.
+- **Cut, like this level's walls**: drawn as a column of that level. You can click it there; its other fields are read only, and a button takes you to its own level to change them.
+- **Outline only**: its outline, not picked there.
+
+A plan shows it only where its cut height passes through the column. With columns of one type picked, the rows under **Column type** set the same two values for every column of that type; a column with its own choice keeps it, and **By type** hands it back. The choices are saved in the IFC file. The 3D view does not change.
+
+## What you should see
+
+- The grid on the plan of every level, with a bubble and its label at the ends of each line.
+- Grid lines on the drawing set: on the plans, and on elevations and sections where a line is seen end on, with its bubble above the building. See Elevations, sections and sheets (see workflows/bimcraft/sheets.txt).
+- In the IFC file: one grid for the building (IfcGrid, its numbered lines in one list and its lettered lines in the other), and columns as IfcColumn with their size, height and quantities. Each column has a type (IfcColumnType) named after its size, such as `W10x49` or `Concrete 300 x 300`, with its profile and material (an IfcMaterialProfileSet), so other BIM and analysis programs can schedule it. Other BIM programs show both.
+
+> Note:
+> A grid that came in a file from another program is shown, and the tools snap to it, but its lines cannot be changed here.
