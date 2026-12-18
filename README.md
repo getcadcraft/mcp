@@ -38,6 +38,7 @@ Keep folders out of `--root` when that matters.
     cadcraft convert plan.dwg plan.dxf --version 2018
     cadcraft convert *.dwg out --to dxf
     cadcraft plot plan.dwg plan.pdf --all
+    cadcraft render house.modelcraft -o house.png --width 1280 --height 720 --samples 64
     cadcraft plot house.ifc sheets.pdf --all-levels --skip-empty --prefix A- --start 101
     cadcraft check *.dwg --rules rules.json
     cadcraft convert site.civilcraft.json site.xml
@@ -51,4 +52,24 @@ Keep folders out of `--root` when that matters.
     cadcraft tools
 
 `--json` on any command; exit codes 0 ok, 1 problems, 2 bad usage. `cadcraft tools` lists every tool and which ones need the app
-open in CadCraft Studio. Apache-2.0. https://getcadcraft.com
+open in CadCraft Studio.
+
+## JavaScript library
+
+    import { open, convert } from '@getcadcraft/mcp';   // types included
+
+    const model = await open('house.ifc');
+    const walls = await model.call('ifc_query', { class: 'IfcWall' });
+    await model.call('element_set', { guid: walls.elements[0].guid, attribute: 'Name', value: 'Garden wall' });
+    await model.call('ifc_save', { path: 'out.ifc' });
+    await model.close();
+    await convert('plan.dwg', 'plan.dxf', { version: '2018' });
+
+## Over HTTP
+
+    cadcraft serve --print-token --root ~/Drawings
+
+The same tools for any language: `GET /health`, `GET /tools`, `POST /call`, `POST /convert`, file upload and download,
+`GET /openapi.json`. It listens on 127.0.0.1 unless `--host` says otherwise. A container file: README-CONTAINER.md.
+
+Apache-2.0. https://getcadcraft.com

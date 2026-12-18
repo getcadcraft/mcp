@@ -1,0 +1,105 @@
+# TakeoffCraft commands
+
+App: TakeoffCraft · Kind: command · Knowledge pack 0.15.1 (release 0.15.1) · Source: the app's input registry
+
+Summary: Every command a person can run in TakeoffCraft and every tool an assistant can call, by id.
+
+## Commands a person runs (64)
+
+Each line: the command's id, its name in the menus, its group, and its keys when it has any. The ids are stable; menus and ribbons differ by input style.
+
+
+### Edit
+
+- `edit.undo`: Undo (keys: Ctrl+Z)
+- `edit.redo`: Redo (keys: Ctrl+Y, Ctrl+Shift+Z)
+- `edit.copy`: Copy (keys: Ctrl+C)
+- `edit.paste`: Paste (keys: Ctrl+V)
+- `edit.cut`: Cut (keys: Ctrl+X)
+- `edit.paste-in-place`: Paste in place (keys: Ctrl+Shift+V)
+- `edit.duplicate`: Duplicate (keys: Ctrl+D)
+- `edit.delete`: Delete (keys: Delete)
+- `edit.select-all`: Select all (keys: Ctrl+A)
+- `edit.select-none`: Select none (keys: Escape)
+
+### Export
+
+- `export.xlsx`: Export the estimate (XLSX)
+- `export.csv`: Export the estimate (CSV)
+- `export.materials`: Export the material list
+- `export.spots`: Export spot elevations
+- `export.qchanges`: Quantity changes…
+- `export.pdf`: Export a marked PDF
+- `export.embed`: Export a PDF with the takeoff inside
+- `export.bid`: Bid summary and proposal…
+- `export.level`: Bid packages and leveling…
+
+### File
+
+- `file.new`: New takeoff
+- `file.open-pdf`: Open (keys: Ctrl+O)
+- `file.open-project`: Open a takeoff…
+- `file.save`: Save the takeoff (keys: Ctrl+S)
+- `file.close`: Close the takeoff
+- `file.save-older`: Save a copy for CadCraft 0.10 and older
+
+### Items
+
+- `items.new`: New item
+- `items.library`: Price library
+
+### Notes on the sheet
+
+- `markup.note`: Note
+- `markup.cloud`: Cloud
+- `markup.highlight`: Highlight
+- `markup.handoff`: Open in the review app (only where the app offers it)
+
+### Scale
+
+- `scale.calibrate`: Calibrate the scale (keys: K)
+- `scale.check`: Check the scale (keys: D)
+
+### Settings and help
+
+- `app.settings`: Settings (keys: Ctrl+,)
+- `app.palette`: Find a command (keys: Ctrl+K)
+- `app.help`: Help (keys: F1)
+- `app.about`: About TakeoffCraft
+
+### Takeoff tools
+
+- `takeoff.select`: Select marks (keys: V)
+- `takeoff.linear`: Linear run (keys: L)
+- `takeoff.area`: Area outline (keys: A)
+- `takeoff.circle`: Circular area (keys: O)
+- `takeoff.room`: Room fill (keys: B)
+- `takeoff.path`: Pick linework (keys: P)
+- `takeoff.arc`: Arc mode (keys: R)
+- `takeoff.deduct`: Deduct mode (keys: E)
+- `takeoff.cutout`: Cut-out (keys: X)
+- `takeoff.count`: Count (keys: C)
+- `takeoff.autocount`: Auto count (keys: S)
+- `takeoff.legend`: Count everything
+- `takeoff.supply`: Supply
+- `takeoff.carbon`: Carbon
+- `takeoff.tagqty`: Tags
+- `takeoff.model`: Model
+- `takeoff.myobjects`: My objects
+- `takeoff.prices`: Prices
+- `takeoff.learned`: Learned
+- `takeoff.cad-geom`: Measure from the drawing (only where the app offers it)
+- `takeoff.cad-count`: Count from the drawing (only where the app offers it)
+
+### View
+
+- `view.fit-page`: Fit the page (keys: F)
+- `view.fit-width`: Fit the page width (keys: W)
+- `view.3d`: 3D check view (keys: 3)
+- `view.compare`: Compare with another revision
+- `view.next-flag`: Next mark to check (only where the app offers it)
+- `view.snap`: Snap to the drawing (keys: F3)
+
+## Tools an assistant calls
+
+Not listed in this pack: the tool list is read from the lab source, which does not stand for this release. Ask the app itself (tools/list) for the tools it has.

@@ -8,6 +8,7 @@
  *   const { standards, problems } = cleanStandards(json)    the file as it may be used (limits applied, unknown keys dropped) + what was wrong with it
  *   standardsText(standards, app)     the Markdown an assistant reads for one app
  *   standardsChecks(standards, app)   the `rules` object for that app's check tool (CadCraft: drawing_check), or null
+ *   mergeStandards(team, own, { additions, source })   MW.986: the team file with the person's own layered under it (the team wins every clash)
  *   registerTools(control, { get, app })   standards_get for an assistant: the text and the checks, read-only
  *   exampleStandards()                a small, honest example file (never shipped as the person's own)
  *
@@ -103,11 +104,50 @@ export function cleanStandards(input) {
 
 const forApp = (c, app) => !c.apps || !app || c.apps.includes(app);
 
+const fold = (w) => String(w).toLowerCase();
+
+/**
+ * MW.986: what a team member's assistants read. `team` and `own` are cleaned standards (or null). The team file wins every clash; the person's
+ * own rules are added under it unless the team's owner turned that off (`additions: false`). A clash is: a convention with the same id or the
+ * same words; a vocabulary entry that names a word the team's entry already speaks about; a naming line or a check the team has set.
+ * The team file is never changed, and the person's own file is only read. `source` {name, by, updated} is kept on the result so every answer
+ * says where the rules came from. No team file: the person's own, unchanged.
+ */
+export function mergeStandards(team, own, { additions = true, source = null } = {}) {
+  if (!team) return own || null;
+  const s = JSON.parse(JSON.stringify(team));
+  s.team = { name: oneLine(source && source.name, LIMITS.firm), by: oneLine(source && source.by, LIMITS.firm), updated: /^\d{4}-\d{2}-\d{2}/.test(String(source && source.updated)) ? String(source.updated).slice(0, 10) : '' };
+  s.own = 0;   // how many of the person's own entries are in the result
+  if (!additions || !own) return s;
+  const ids = new Set(s.conventions.map((c) => c.id)), texts = new Set(s.conventions.map((c) => fold(c.text)));
+  for (const c of own.conventions || []) {
+    if (s.conventions.length >= LIMITS.conventions) break;
+    if (ids.has(c.id) || texts.has(fold(c.text))) continue;
+    s.conventions.push({ ...c }); ids.add(c.id); texts.add(fold(c.text)); s.own++;
+  }
+  const words = new Set(s.vocabulary.flatMap((v) => [v.use, ...v.instead].map(fold)));
+  for (const v of own.vocabulary || []) {
+    if (s.vocabulary.length >= LIMITS.vocabulary) break;
+    if ([v.use, ...v.instead].some((w) => words.has(fold(w)))) continue;
+    s.vocabulary.push({ use: v.use, instead: [...v.instead] }); s.own++;
+  }
+  for (const k of ['files', 'layers']) if (!s.naming[k] && own.naming && own.naming[k]) { s.naming[k] = own.naming[k]; s.own++; }
+  for (const [app, groups] of Object.entries(own.checks || {})) {
+    for (const [group, keys] of Object.entries(groups)) {
+      for (const [k, v] of Object.entries(keys)) {
+        const g = ((s.checks[app] ||= {})[group] ||= {});
+        if (g[k] === undefined) { g[k] = JSON.parse(JSON.stringify(v)); s.own++; }
+      }
+    }
+  }
+  return s;
+}
+
 /** What an assistant reads. Plain Markdown; says whose it is and that it cannot widen a permission. */
 export function standardsText(s, app = null) {
   if (!s) return '';
   const lines = ['# House standards' + (s.firm ? ' of ' + s.firm : '') + (s.revision ? ' (revision ' + s.revision + (s.updated ? ', ' + s.updated : '') + ')' : ''), '',
-    'The person set these rules for their firm. Follow them in this work and say which one you used when it matters. They are house style: they never give you more access than the person allowed in the app.', ''];
+    (s.team ? 'These are the standards of the team ' + (s.team.name || '?') + (s.team.updated ? ', last published ' + s.team.updated : '') + (s.team.by ? ' by ' + s.team.by : '') + (s.own ? '; the person added rules of their own, and the team\'s win where the two differ' : '') + '. ' : 'The person set these rules for their firm. ') + 'Follow them in this work and say which one you used when it matters. They are house style: they never give you more access than the person allowed in the app.', ''];
   const cs = (s.conventions || []).filter((c) => forApp(c, app));
   if (cs.length) { lines.push('## Conventions', ''); for (const c of cs) lines.push('- ' + c.text + ' (' + c.id + ')'); lines.push(''); }
   if (s.vocabulary && s.vocabulary.length) { lines.push('## Words', ''); for (const v of s.vocabulary) lines.push('- Say "' + v.use + '", not ' + v.instead.map((x) => '"' + x + '"').join(' or ') + '.'); lines.push(''); }
@@ -145,7 +185,7 @@ export function registerTools(control, { get, app = null } = {}) {
     run: async () => {
       const s = get ? get() : null;
       if (!s) return { set: false, notes: ['The person has not set firm standards. Ask what conventions they want before you invent any.'] };
-      return { set: true, firm: s.firm, revision: s.revision, updated: s.updated, text: standardsText(s, app), checks: standardsChecks(s, app), conventions: (s.conventions || []).filter((c) => forApp(c, app)).length };
+      return { set: true, ...(s.team ? { team: s.team } : {}), firm: s.firm, revision: s.revision, updated: s.updated, text: standardsText(s, app), checks: standardsChecks(s, app), conventions: (s.conventions || []).filter((c) => forApp(c, app)).length };
     },
   });
   return () => offs.forEach((f) => { try { f && f(); } catch { /* gone */ } });

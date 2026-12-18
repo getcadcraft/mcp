@@ -1,0 +1,174 @@
+# Render a picture of the model
+
+App: BimCraft · Kind: workflow · Knowledge pack 0.15.1 (release 0.15.1) · Source: help topic render
+
+Summary: Make a daylight picture of the 3D view: sky, the sun at your site's latitude, soft shadows, glass windows; with WebGPU, path traced on the graphics card with skies, a camera, light mixing, grading, fog and a render queue.
+Keywords: render, field of view, fov, lens, ready camera, aerial, outside, inside, sunset, dusk, day, light by name, preset, presets, scene preset, interior, exterior, section view, night, one click, rendering, path tracing, path traced, ray tracing, global illumination, reflections, refraction, high quality, photo, photoreal, realistic, picture, image, png, still, sky, sun, daylight, shadows, soft shadows, ambient occlusion, glass, windows, metal, materials, exposure, brightness, overcast, dusk, studio, presentation, visualization, webgpu, denoise, physical sky, hdri, ies, depth of field, panorama, white balance, light mixing, render elements, exr, 16-bit png, fog, caustics, render queue
+
+**Render** on the toolbar makes a picture of the 3D view that looks like daylight: a sky, the sun where the site's latitude puts it, soft shadows, light from the whole sky that darkens corners, and colors that can look like glass or metal. The model and the file are not changed.
+
+## Render the view
+
+1. Set up the 3D view the way you want the picture: orbit and zoom, hide storeys or elements you don't want, and set a section (see workflows/bimcraft/section-plane.txt) if the picture should show a cut.
+2. Click **Render** on the toolbar.
+3. Pick a **Scene** if the one pressed is not what you want (see Scene presets (see workflows/bimcraft/render.txt)), choose the **Size**, then click **Render** in the dialog.
+
+   The picture fills in as it renders and gets smoother with each pass. **Stop** (or Esc) ends it early and keeps the picture so far.
+
+4. Click **Save** to download it as a PNG, or **Save as** for another format (see Save the picture (see workflows/bimcraft/render.txt)). It is named after the model's file.
+
+> Tip:
+> Start with **Draft** at **The view's size** to check the camera, then render **Good** or **Best** at a bigger size for the final picture.
+
+## Scene presets: a good picture in one click
+
+The top of the dialog has four **Scene** buttons. Each sets the sky, the brightness, the ground, the edge lines, the quality and the sun in one click, so there is nothing to learn before the first picture. Click one, then **Render**.
+
+| Scene | What it sets | Use it for |
+|---|---|---|
+| **Exterior** | Clear sky, the model's own sun, ground on | The building from outside |
+| **Interior** | Overcast sky (even light, no hard sun patches), half a stop brighter | A view from inside a room |
+| **Section view** | White studio, no ground, edge lines in the fast render | A model cut by a section |
+| **Night** | The sun down (midnight in midwinter for the site's half of the world), one stop brighter | Lamps lighting the model. With no lamps the picture is dark |
+
+- **Pick for this view** chooses for you: **Section view** when a section cut is on, **Interior** when the camera is inside the model, otherwise **Exterior**. The first time you open the dialog it starts this way by itself.
+- Every setting stays below and can be changed. Once you change one the scene sets, no button is pressed and the line under the buttons says the settings are your own. Click the scene again to put its values back.
+- A scene does not touch the engine, the mode, the size, the materials, the camera or the lamps.
+
+> Note:
+> The scenes give the same values in ModelCraft and BimCraft. How the finished picture looks depends on your model and your graphics card.
+
+## What shows in the picture
+
+What the 3D view shows solid: hidden and see-through elements, hidden storeys and hidden models are left out, and rooms show only when **Spaces** is on. A section plane or section box cuts the picture as it cuts the view. Elements show in their own colors: coloring by property (the **Color** tab) is not used.
+
+## Field of view, ready cameras and lights by name
+
+Under the Scene buttons the dialog has three more groups:
+
+- **Light**: **Day**, **Overcast**, **Sunset**, **Dusk** and **Night** set the sky, the sun's height and direction, and the brightness together, over the scene you chose. Every setting stays below and can be changed; once you change one, no light is pressed. **Night** also switches the model's lamps on and says how many; with no lamps it says so and the picture is dark. Switching a lamp on changes the model, as ticking it under **Lamps** does: each lamp is one Undo step, it stays on after you close the dialog, and the other four lights leave lamps as they are. The sun's height comes from the model's place and date; with no place it is a plain guess.
+- **Field of view (degrees, across)**: type the angle the camera sees across the picture, 15 to 100 degrees, and the **Lens (mm)** beside it follows (a 35 mm film equivalent); type the lens and the angle follows. Below 15 or above 100 the number is kept to the nearest allowed angle and a hint says so. It sets the view's own camera, so it works in the fast render and the path tracer, and the 3D view changes as you type.
+- **Ready cameras**: **Outside, front**, **Outside, back**, **Outside, left**, **Outside, right**, **Aerial** and **Inside** put the view where that camera stands and save it as a saved view of the same name, listed under **Views** on the toolbar (the line under the buttons calls it a scene). Each press saves one more (a second **Aerial** is saved as "Aerial 2"), and Undo removes it. The outside cameras stand at eye height (1.6 m), look level so walls stay upright, and step back until the whole model is in view. **Aerial** looks down 30° from the front-right corner with the whole model in view. **Inside** stands in the middle of the model at eye height, 75° across. The outside cameras and **Inside** also turn **Two-point perspective (vertical lines stay vertical)** on, and **Aerial** turns it off.
+
+"Front" is the side seen looking along +Y (the model's −Y side, which faces south when north is +Y); a turned north set in the file is not read. Left and right are as you see them standing in front. A very long or L-shaped building is fitted by its box, so an inner corner can still hide something. The field of view stays as you typed it for the outside views.
+
+## Settings
+
+| Setting | What it does |
+|---|---|
+| **Size** | The view's size, twice the view's size, Full HD, 4K or a square |
+| **Mode** | **Fast**, or **High quality (path traced)** (below) with its **Time limit** |
+| **Quality** | How many passes (or, in high quality, samples) are averaged: **Draft** 16, **Good** 64, **Best** 256. More passes give smoother shadows and edges and take longer |
+| **Sky** | **Clear sky**, **Overcast**, **Dusk** or **White studio** (a plain white background) |
+| **Sun** | June 21 at 15:00 at the latitude the file gives for its site (IfcSite), turned to the model's true north. Tick **Use another date and time for this picture** for another time |
+| **Brightness** | Lighter or darker, in steps (stops) |
+| **Ground under the model** | A ground at the model's lowest point that takes the shadows and fades into the horizon |
+| **Draw edges** | Draws the elements' edges thinly over the picture |
+
+When the sun is below the horizon at the chosen time it is night: the sky goes dark and the model's lamps light it.
+
+## Lamps
+
+Every light fixture in the model is a lamp in the picture: the fixtures in an IFC file (IfcLightFixture, or an element typed as a light fixture), including ones you place from the library. Each shines down from just under the fixture. When the file gives a fixture's wattage, its brightness follows from it; otherwise it is 800 lumens, a warm white.
+
+The dialog lists the lamps under **Lamps**: untick one to switch it off, or type its brightness in lumens. These changes are saved in the IFC (the fixture's `CadCraft_Light` property set, where you can also change them in Properties), and Ctrl+Z undoes them.
+
+When a file says nothing about where its site is, the sun is placed at 40° north, and the dialog says so. The time is the site's clock time, worked out from its longitude, so it can be an hour off where clocks are set differently.
+
+These settings are kept in this browser for the next picture. They are not saved in the IFC file.
+
+## Glass and other materials
+
+Under **Materials**, every color on screen has a look: **Matte**, **Satin**, **Glossy**, **Metal**, **Polished metal**, **Glass** or **Frosted glass**. Colors the IFC file makes see-through (window glazing, for example) start as **Glass**.
+
+> Note:
+> In the **Fast** mode, glass and metal reflect the sky, not the rest of the model, and light does not bend through glass. The **High quality (path traced)** mode below does both.
+
+## High quality
+
+Choose **Mode** › **High quality (path traced)** for a picture that follows light the way a camera sees it:
+
+- light bounces between surfaces, so a room lit through a window, or by a lamp, is lit all round and colors bleed onto their neighbors;
+- glass is real glass: light bends through it and it reflects the model;
+- metal and polished surfaces reflect the rest of the model;
+- light panels light as panels, with soft shadows.
+
+It is much slower than **Fast**: each pass traces every pixel's light again. The picture starts grainy and clears as samples add up, so start small (**The view's size**, **Draft**) and choose a **Time limit**: when it runs out, the picture so far is kept. **Stop** keeps it too. The first pass waits while the browser prepares the path tracer.
+
+Where the browser has WebGPU, the path tracer is CadCraft's own and runs on the graphics card; the line under the picture says so. After **Stop** or the time limit, **Resume** carries on with the same picture until it has all its samples; changing a setting or pressing **Render** again starts afresh. Without WebGPU the picture is path traced with WebGL instead (the line says so) and **Resume** is not offered.
+
+> Only on Linux:
+> Firefox and most Chrome setups on Linux have no WebGPU yet, so high quality uses WebGL there.
+
+In this mode edges are not drawn, textures show their color and roughness but not their bumps, and a section cut is made on the model before the picture starts.
+
+**Denoise (clears the grain left after the samples)** is on by default: when the picture is done, or stopped, the grain that is left is cleared by a neural network made for this (Intel Open Image Denoise's published network, run on your own computer: on the graphics card, else on the processor). **Show** › **The picture before denoising** shows it as rendered.
+
+## Skies and light profiles on the graphics card
+
+With WebGPU, high quality has two more skies:
+
+- **Physical sky** works the daylight out from the sun's height: a deep blue overhead, a pale band at the horizon, and a sun that turns warmer and dimmer as it gets low. **Haze** goes from a very clear day (2) to a hazy one (10).
+- **Sky picture (HDRI)** lights the model with a panorama picture of a real place. **Choose a picture…** takes an equirectangular `.hdr` or `.exr` file; **Turn** turns it round the model and **Picture brightness** makes it brighter or darker. The picture carries its own sun, so the model's sun is not added. It is kept only while the page is open: after reopening, choose it again.
+
+Each lamp in the **Lamps** list can take a maker's light profile: **IES profile…** reads an IES (LM-63) file and the lamp then throws its light the way that fitting does (a narrow downlight, a wall washer). Every lamp with that name uses it, and the lamp keeps its own brightness. Click the profile's name to stop using it.
+
+Windows of clear glass help the sky's light find its way into a room.
+
+The **Fast** mode and the WebGL path tracer show the **Physical sky** and **Sky picture (HDRI)** as a clear sky and ignore light profiles.
+
+## The camera
+
+**Camera** sets the picture up like a photograph:
+
+- **Exposure**: keep the **Brightness slider**, or choose **Camera settings** and set the **Aperture (f-stop)**, **Shutter speed** and **ISO** as on a camera; the EV next to them is the usual exposure value. f/16 at 1/100 s and ISO 100 matches a sunny day; a darker scene wants a wider aperture, a slower shutter or a higher ISO. This works in every mode.
+- **Depth of field** blurs what is nearer or farther than the **Focus distance (m)** as a lens of that f-stop would (leave it empty to focus on what is in the middle of the view); **Aperture shape** gives out-of-focus highlights a round or bladed shape.
+- **Two-point perspective (vertical lines stay vertical)** levels the camera and shifts the picture, as an architectural tilt-shift lens does, so walls do not lean when you look up or down at a building.
+- **White balance** sets which light color shows as white: lower (for example 3000 K) for warm lamp light, higher for shade and overcast days.
+- **Projection**: **360° panorama** makes a 2:1 picture of everything round the camera for panorama viewers; **360° stereo panorama** stacks a left-eye and a right-eye panorama for headsets; **Cube map (6 faces)** makes six square views in a 3 × 2 grid. The width comes from **Size**.
+
+Projection, depth of field, two-point perspective and white balance need the path tracer on the graphics card (WebGPU), so they show only in **High quality (path traced)**.
+
+## Finish the picture
+
+**Picture** grades the high-quality picture like a photograph, and every control changes the finished picture at once, without rendering again:
+
+- **Look (view transform)**: **ACES filmic** (the picture as before), **AgX** (softer, keeps color in very bright light), **Filmic** (a gentle film curve) or **Standard** (plain, bright light clips to white).
+- **Contrast** and **Highlight compression** (brings back detail in very bright parts).
+- **Bloom** (a soft glow round bright light), **Glare** with its **Glare streaks** (star rays from the brightest points) and **Vignette** (darker corners).
+- **Color table (.cube)…** applies a color grade from a `.cube` file, with its **Color table strength**; like a sky picture it is kept only while the page is open.
+
+## Save the picture
+
+**Save as** next to **Save** chooses the file: **PNG**, **JPEG** or **WebP** for sharing (JPEG and WebP only where the browser can write them), and after a high-quality render on the graphics card also:
+
+- **PNG, 16 bits**: the graded picture with finer steps between shades, for printing or further editing.
+- **EXR, every layer (32-bit float)**: the picture as rendered (linear light, no grade) with every render element and light group as its own layer, for compositing programs.
+- **Render file (.ccrender, to grade again later)**: everything the dialog needs to mix and grade the picture again. **Open a render file…** brings it back, with its mix and its grade, without rendering.
+
+## Mix the lights after the render
+
+Turn on **Light mixing (change each light's color and brightness after the render)** before you press **Render**. When the picture is done (or stopped), **Mix the picture** lists its lights in groups: the sky, the sun, and the lamps by name (every lamp with the same name is one group). Switch a group off, give it a color, or make it brighter or darker, and the picture changes at once, without rendering again. **Save mix** keeps the mix under a name to choose again later; **As rendered** goes back to the picture as it was made. **Save** saves the mixed picture.
+
+**Render elements (albedo, normals, depth, diffuse, specular, transmission, emission, IDs)** keeps the picture's parts as well. **Show** switches the view to one of them: the surface colors (albedo), the normals, the depth, the diffuse, specular and transmitted light (each direct and indirect), what glows and the sky, and a color per object or per material for making masks.
+
+Both keep extra layers on the graphics card. At large sizes a graphics card may not have room; the dialog says so and a smaller size works.
+
+## Fog, smoke, noise and caustics
+
+These live in **Fog, smoke and noise** and work in **High quality (path traced)** on the graphics card; the other engines leave them out.
+
+- **Fog and haze** fills the air up to a height with a mist that the sun, the sky and lamps light. **How far you can see, in meters** sets how thick it is (about 100 m is a light haze, 20 m a thick fog), **Fog height above the ground, in meters** is where it ends, and **Light shafts** is how much the mist glows toward the light. Sunlight leaves the fog at its top, so where sun comes through a window or between buildings you see it as shafts of light.
+- **Smoke or cloud** adds one volume of smoke or cloud lit like the fog. **Kind** is a **Cloud**, a **Smoke column** or **From a volume file (.ccvol)**, CadCraft's own grid format. **Detail** and **Variation** change a made cloud or column, **Size of its longest side, in meters (0 = the size of the model)**, **Move X (m)**, **Move Y (m)**, **Move Z (m)** and **Turn** place it (it starts in the middle of the model), **Thickness** makes it denser, **Forward glow** makes it brighter toward the light, and **Color** tints it. A volume file is kept only while the page is open, like a sky picture.
+- **Stop early where the picture is clean (adaptive sampling)** gives no more samples to pixels that have settled. **Noise to accept** is how much grain is left when a pixel stops. The line under the picture says how many samples a pixel got on average.
+- **Caustics (light bent by glass or bounced by mirrors)** traces light from the lamps and the sun, so the bright patch under a glass ball or a mirror's light on a wall comes out clean instead of grainy. It is off while fog, smoke, light mixing or render elements are on, and it is made for pictures, not for 360° pictures.
+
+## The render queue
+
+**Render queue** in the dialog: **Add this picture to the queue** keeps the picture's settings and view, and **Start the queue** renders what waits, one after another, on this computer. Closing the page keeps the queue; open the same model to go on. **Save** downloads a finished one; **Remove** and **Clear finished** tidy the list. The queue renders in high quality, so it needs WebGPU.
+
+## How long it takes
+
+The picture is made on your own computer, by its graphics card; nothing is uploaded. Time grows with the passes and the pixels: **Best** has 16 times the passes of **Draft**, and a 4K picture has about four times the pixels of Full HD. Large models take longer per pass.
+
+See also Looks and moods in the 3D view (see workflows/bimcraft/looks-and-moods.txt): Toon, Sketch, Clay and more, and the light of day, evening and night.

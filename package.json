@@ -1,10 +1,19 @@
 {
   "name": "@getcadcraft/mcp",
   "mcpName": "com.getcadcraft/studio",
-  "version": "0.15.0",
+  "version": "0.15.1",
   "description": "CadCraft's tools for AI assistants and scripts: an MCP server (stdio) and the cadcraft command line, on the CadCraft apps' own modules. The apps contain no AI.",
   "license": "Apache-2.0",
   "type": "module",
+  "main": "./mcp/lib.mjs",
+  "types": "./mcp/lib.d.ts",
+  "exports": {
+    ".": {
+      "types": "./mcp/lib.d.ts",
+      "default": "./mcp/lib.mjs"
+    },
+    "./package.json": "./package.json"
+  },
   "bin": {
     "mcp": "mcp/server.mjs",
     "cadcraft-mcp": "mcp/server.mjs",
@@ -22,7 +31,9 @@
     "cli/",
     "LICENSE",
     "README.md",
-    "THIRD_PARTY.md"
+    "THIRD_PARTY.md",
+    "Containerfile",
+    "README-CONTAINER.md"
   ],
   "keywords": [
     "mcp",

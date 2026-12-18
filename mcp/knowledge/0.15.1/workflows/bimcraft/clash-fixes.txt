@@ -1,0 +1,44 @@
+# Settle clashes with each discipline's fixes
+
+App: BimCraft · Kind: workflow · Knowledge pack 0.15.1 (release 0.15.1) · Source: help topic clash-fixes
+
+Summary: From the clash results, Propose fixes lists for every clash what each discipline could do about it — a duct detoured under a beam, a pipe moved aside, a column moved, an opening in a beam — each tried on a copy of the model with its trade-offs, for you to accept or reject. Accepted fixes go in as one undo step.
+Keywords: clash, clash fix, resolve clashes, settle clashes, coordination, propose fixes, reroute, detour, offset, duct, pipe, tray, beam, column, opening, sleeve, trade-off, discipline, structure, mechanical, plumbing, electrical, architecture, assistant
+
+## What you'll do
+
+Turn a list of clashes into decisions. Each discipline (structure, mechanical, plumbing, electrical, architecture) proposes fixes for its own elements only, every proposal is checked on a copy of the model, and you choose.
+
+## Steps
+
+1. Run the clash check first. See Check for clashes (see workflows/bimcraft/clash-check.txt) and Check pipes and ducts against the structure (see workflows/bimcraft/mep-against-structure.txt).
+2. Under the results, click **Propose fixes**. The **Proposed fixes** panel opens beside the model.
+3. For each clash you see each discipline's proposals, the best first. Each line says what it does and its trade-offs: whether it settles the clash, how many new clashes it makes, which rules it breaks, how much run it adds or how far it moves, how many fittings and a cost score.
+4. Click **Show** to see the elements in 3D. Click **Accept** on the fix you want (one per clash), or **Reject**.
+5. The line at the bottom says what all your accepted fixes do together: how many clashes are settled, how many are left and whether anything new clashes.
+6. Click **Apply accepted fixes (one undo step)**. The clash check runs again. **Undo** takes all of them back at once.
+
+## What each discipline may do
+
+- **Mechanical** (ducts, heating and cooling pipes): detour over or under on the leg that hits, raise or lower the whole run, move it to the side, make a rectangular duct flatter with the same area.
+- **Plumbing** (water, drains, gas, fire): the same moves, except that a gravity drain is never given a detour; it can only move as a whole, keeping its fall.
+- **Electrical** (trays and conduit): the same moves; a tray must keep 150 mm clear above it to lay cable.
+- **Structure**: move a column (up to 300 mm), or an opening in a beam's web or a slab for the run that passes. Every structural fix says the structural engineer signs it off.
+- **Architecture**: a sleeve in a wall for the run that passes, or move a wall that is known not to carry load.
+
+## What you should see
+
+- Fixes that break a rule are marked: closer than the 25 mm gap to something else, under the 2,100 mm headroom line, a web opening bigger than 40% of the beam's depth or too near its ends, a beam that would change span.
+- Fixes BimCraft can make are applied to the model: runs you drew with the Pipe and Duct tools and columns you drew. The others say **Advice only**: accepting them adds an issue in the Issues tab instead.
+
+## Good to know
+
+- The fixes come from built-in rules in the app; no AI is used for them.
+- If you connect an assistant (see Let an AI assistant work with your model (see workflows/bimcraft/assistants.txt)), it can read the clashes and add its own proposals for one discipline to the open panel. They are checked the same way, marked with the assistant's name, and nothing is changed until you accept and apply.
+- The copy is checked with boxes round each element and each leg of a run, so a slanted run may show a clash the clash check would not. Run the clash check again after applying: it is the final word.
+- The limits (how far a run may move, how high a detour may climb, the gap) are the defaults written in the panel.
+
+## Next
+
+- Issues and BCF files (see workflows/bimcraft/issues-bcf.txt)
+- Draw pipe and duct runs (see workflows/bimcraft/pipes-and-ducts.txt)

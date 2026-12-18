@@ -1,0 +1,290 @@
+# BimCraft commands
+
+App: BimCraft · Kind: command · Knowledge pack 0.15.1 (release 0.15.1) · Source: the app's input registry
+
+Summary: Every command a person can run in BimCraft and every tool an assistant can call, by id.
+
+## Commands a person runs (249)
+
+Each line: the command's id, its name in the menus, its group, and its keys when it has any. The ids are stable; menus and ribbons differ by input style.
+
+
+### Building tools
+
+- `model.draw`: Draw
+- `model.select`: Select (keys: V)
+- `model.wall`: Wall (keys: W)
+- `wall.rect`: Wall rectangle
+- `wall.rectrot`: Wall rotated rectangle
+- `wall.polygon`: Wall polygon
+- `wall.arccentre`: Wall arc by center
+- `wall.arctangent`: Wall tangent arc
+- `wall.pick`: Walls on picked lines
+- `wall.trace`: Walls round an outline
+- `wall.circle`: Wall circle
+- `wall.ellipse`: Wall ellipse
+- `wall.curve`: Wall curve through points
+- `wall.split`: Split wall
+- `wall.delsegment`: Delete wall segment
+- `wall.connect`: Rejoin wall parts
+- `wall.offset`: Offset wall
+- `wall.boxstretch`: Box stretch walls
+- `wall.alignlock`: Align and lock wall
+- `wall.joinstyle`: Wall join style
+- `wall.disallow`: Disallow wall join
+- `wall.layerpriority`: Wall layer priority
+- `wall.swaptype`: Swap wall type
+- `model.classification`: Classification
+- `model.typepacks`: Type packs
+- `wall.attach`: Attach wall top or base
+- `wall.profile`: Edit wall profile
+- `wall.slant`: Slant wall
+- `wall.opening`: Wall opening
+- `modify.make-editable`: Make editable
+- `modify.make-editable-level`: Make all walls on this level editable
+- `opening.todoor`: Change to door
+- `opening.towindow`: Change to window
+- `section.addjog`: Add a jog
+- `section.removejogs`: Remove jogs
+- `display.halftone`: Display in this view: Halftone
+- `display.seethrough`: Display in this view: See-through
+- `display.normal`: Display in this view: Back to normal
+- `opening.toopening`: Change to opening
+- `model.door`: Door (keys: D)
+- `model.window`: Window (keys: N)
+- `model.niche`: Niche
+- `model.hardware`: Hardware sets…
+- `model.cutter`: Cutting solid
+- `model.floor`: Floor
+- `model.ceiling`: Ceiling
+- `model.roof`: Roof
+- `build.stairsketch`: Sketch stair
+- `model.pens`: Pen overrides
+- `model.traceref`: Trace reference
+- `model.levels`: Levels (add levels…)
+- `model.picture`: Picture background
+- `modify.move`: Move (keys: Shift+M)
+- `modify.align`: Align
+- `modify.distribute`: Distribute
+- `modify.rotate`: Rotate (keys: Shift+R)
+- `modify.scale`: Scale (keys: Shift+S)
+- `modify.mirror`: Mirror (keys: Shift+I)
+- `modify.array`: Array
+- `modify.copy`: Copy (by two points)
+- `modify.replace`: Replace…
+- `modify.pin`: Pin
+- `modify.unpin`: Unpin
+- `modify.unpinall`: Unpin all
+- `build.roofplane`: Roof plane
+- `build.dormer`: Dormer
+- `build.foundation`: Foundation
+- `build.stair`: Stair
+- `build.railing`: Railing
+- `build.countertop`: Countertop
+- `build.framing`: Framing
+- `build.panels`: Panel drawings
+- `build.electrical`: Electrical
+- `build.symbols`: Symbol palette
+- `build.symbollink`: Symbol link
+- `build.terrain`: Terrain
+- `build.terrainbrush`: Shape ground
+- `build.pad`: Building pad
+- `build.paving`: Paving
+- `build.section`: Section line
+- `build.elevation`: Elevation
+- `model.grid`: Grid
+- `model.column`: Column
+- `model.beam`: Beam
+- `model.footing`: Footing
+- `model.floorbyoutline`: Floor by outline
+- `model.ramp`: Ramp
+- `model.hatch`: Hatch
+- `model.ceilingbyoutline`: Ceiling by outline
+- `modify.trim`: Trim / extend
+- `modify.corner`: Corner
+- `model.callout`: Callout
+- `model.scopebox`: Scope box
+- `model.planregion`: Plan region
+- `tools.pmeasure`: Measure
+- `site.outline`: Site
+- `site.buildingline`: Building line
+- `site.servitude`: Servitude
+- `draft.line`: Line
+- `draft.arc`: Arc
+- `draft.spline`: Spline
+- `draft.circle`: Circle
+- `draft.guide`: Guide line
+- `draft.polyline`: Polyline
+- `draft.rectangle`: Rectangle
+- `draft.hatch`: Hatch region
+- `draft.mask`: Masking region
+- `draft.insulation`: Insulation line
+- `draft.repeat`: Repeating detail
+- `draft.copytoview`: Copy to a drafting view
+- `draft.newview`: New drafting view
+- `draft.insertviews`: Insert views from a file…
+- `mep.pipe`: Pipe
+- `mep.duct`: Duct
+- `mep.valve`: Valve
+- `mep.weld`: Field weld
+- `mep.equipment`: Equipment
+- `model.family`: Place family
+- `annot.dim`: Dimension
+- `annot.chain`: Chained dimension
+- `annot.wallchain`: Dimension this wall
+- `annot.angle`: Angular dimension
+- `annot.spot`: Spot level
+- `annot.text`: Text
+- `annot.leader`: Leader
+- `annot.tagmark`: Tag door, window or wall
+- `annot.taglike`: Tag like this one
+- `annot.tagall`: Tag all untagged
+- `annot.tagtread`: Tag tread
+- `wall.refdimension`: Reference dimension
+- `room.draw`: Draw a room
+- `room.join`: Join rooms
+- `room.finishwalls`: Finish walls
+- `room.place`: Room
+- `room.separator`: Room Separator
+- `room.tag`: Tag Room
+- `area.place`: Area
+- `area.boundary`: Area Boundary
+- `area.tag`: Tag Area
+- `room.taglike`: Tag Like This
+- `opening.shaft`: Shaft
+- `opening.vertical`: Vertical Opening
+- `group.model`: Model Group
+- `curtain.system`: Curtain System
+- `curtain.grid`: Curtain Grid
+- `curtain.mullion`: Mullion
+- `model.byface`: By Face
+- `workplane.set`: Set Work Plane
+- `workplane.show`: Show Work Plane
+- `workplane.reference`: Reference Plane
+- `workplane.viewer`: Work Plane Viewer
+- `model.text`: Model Text
+- `model.line`: Model Line
+
+### Edit
+
+- `edit.undo`: Undo (keys: Ctrl+Z)
+- `edit.redo`: Redo (keys: Ctrl+Y, Ctrl+Shift+Z)
+- `edit.cut`: Cut (keys: Ctrl+X)
+- `edit.copy`: Copy (keys: Ctrl+C)
+- `edit.paste`: Paste (keys: Ctrl+V)
+- `edit.paste-in-place`: Paste in place (keys: Ctrl+Shift+V)
+- `edit.create-similar`: Create similar (keys: Shift+C)
+- `edit.match-props`: Match properties (keys: Shift+P)
+- `edit.copy-levels`: Copy to levels
+- `edit.paste-levels`: Paste to levels
+- `edit.duplicate`: Duplicate (keys: Ctrl+D)
+- `edit.delete`: Delete (keys: Delete)
+- `edit.select-all`: Select all (keys: Ctrl+A)
+- `edit.select-none`: Select none (keys: Escape)
+
+### File
+
+- `file.open`: Open…
+- `file.folder`: Open a folder…
+- `file.documents`: Documents
+- `file.responsibilities`: Responsibilities
+- `file.projectinfo`: Project information
+- `file.receipt`: Opening receipt
+- `file.new`: New building…
+- `file.save`: Save as IFC (keys: Ctrl+S)
+- `file.standards-save`: Save standards
+- `file.standards-read`: Read standards
+- `file.close`: Close
+- `file.print`: Print the plan
+- `file.plan-cad`: Save the plan as DWG or DXF
+- `file.sheets`: Sheets
+- `file.glb`: Model for rendering (.glb)
+- `file.gltf`: Model for Enscape (.gltf)
+- `file.usd`: Export USD
+- `file.original`: Save the original file, unchanged
+- `file.ifc-engine`: Export IFC from the opened file (conversion engine) (only where the app offers it)
+- `file.fbx`: Export FBX (.fbx)
+- `file.obj`: file.obj
+- `file.stl`: file.stl
+- `file.dae`: Export Collada (.dae, .kmz)…
+- `file.ifcx`: IFC5 alpha (only where the app offers it)
+
+### Library
+
+- `library.open`: Library
+- `library.equipment`: Equipment
+- `library.updates`: Library updates
+- `library.credits`: Library credits
+
+### Settings and help
+
+- `app.settings`: Settings (keys: Ctrl+,)
+- `app.palette`: Find a command (keys: Ctrl+K)
+- `app.help`: Help (keys: F1)
+- `app.about`: About BimCraft
+
+### Show and hide
+
+- `vis.hide`: Hide (keys: H)
+- `vis.isolate`: Isolate (keys: I)
+- `vis.ghost`: See through (keys: T)
+- `vis.all`: Show all (keys: Shift+H)
+- `view.cloud`: Point clouds
+- `view.register`: Register scans…
+- `view.maps`: Map layers
+
+### Snap switches
+
+- `snap`: Angle and length steps
+- `ortho`: Ortho (keys: F8)
+- `osnap`: Object snaps (keys: F3)
+- `track`: Object snap tracking
+
+### Tools
+
+- `tools.takeoff`: Takeoff
+- `tools.paint`: Paint materials
+- `tools.measure`: Measure (keys: M)
+- `tools.runends`: Measure between run ends (only where the app offers it)
+- `tools.handoff`: Open in DetailCraft (only where the app offers it)
+- `tools.part-link`: Part links (only where the app offers it)
+- `tools.ids`: Check against IDS… (only where the app offers it)
+- `tools.clash`: Clash check, rule sets and groups (only where the app offers it)
+- `tools.audit`: Audit the model… (only where the app offers it)
+- `tools.dashboard`: Model dashboard… (only where the app offers it)
+- `tools.numberrules`: Number by rule (only where the app offers it)
+- `tools.ownpsets`: Property sets of your own… (only where the app offers it)
+- `tools.fee-time`: Time against the fee… (only where the app offers it)
+- `tools.appraisal`: Development appraisal… (only where the app offers it)
+- `tools.markchecked`: Mark as checked (only where the app offers it)
+- `tools.siteprogress`: Site progress… (only where the app offers it)
+
+### Views
+
+- `view.plan`: Plan
+- `view.split`: Plan and 3D
+- `view.3d`: 3D
+- `view.planfit`: Fit the plan
+- `view.dims`: Dimensions
+- `view.fit`: Fit (keys: F)
+- `view.problems`: Problems (keys: Ctrl+Shift+M) (only where the app offers it)
+- `view.top`: Top
+- `view.front`: Front
+- `view.side`: Side
+- `view.edges`: Edges
+- `view.display.shaded`: Shaded
+- `view.display.edges`: Shaded with edges
+- `view.display.wireframe`: Wireframe
+- `view.spaces`: Spaces
+- `view.section`: Section (keys: X)
+- `view.secbox`: Section box round the pick (keys: Shift+X)
+- `view.walk`: Walk
+- `view.render`: Render a picture
+- `view.live`: Live view
+- `view.livewindow`: Live view in a new window
+- `view.vr`: Review in VR
+- `view.views`: Views and walkthroughs
+
+## Tools an assistant calls
+
+Not listed in this pack: the tool list is read from the lab source, which does not stand for this release. Ask the app itself (tools/list) for the tools it has.

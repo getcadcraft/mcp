@@ -1,0 +1,47 @@
+# Menus, keys and mouse
+
+App: PartCraft · Kind: manual · Knowledge pack 0.15.1 (release 0.15.1) · Source: help topic menus-keys-and-mouse
+
+Summary: Pick a menu style that matches the way you already work, give any command your own key, move commands between ribbon tabs, and set what the wheel and each mouse button do in the 3D view.
+Keywords: menu style, menus, ribbon, toolbar, feature tree, keyboard shortcuts, hotkeys, keys, customize, remap, rebind, mouse, wheel, invert, zoom direction, middle button, orbit, pan, export, import, switching, familiar
+
+PartCraft's commands are the same whichever way you reach them. A **menu style** only decides where they sit on screen, what they are called there and which keys run them. Choose one in **Settings** (Ctrl+, (Cmd+, on a Mac)) › **PartCraft** › **Menus, keys and mouse**; the change is immediate, and this browser remembers it.
+
+## The two styles
+
+| Style | What you get |
+|---|---|
+| **PartCraft** | PartCraft's own toolbar: File, Edit, View, the workspace switcher, then Sketch, Features, Drawing and Assembly (or the tools of the workspace you are in). Keys S sketch, F fit, M measure, X section view. The start. |
+| **Feature tree** | A ribbon laid out the way feature-based mechanical CAD programs lay theirs: a **File** menu (with every export), quick buttons, and the tabs **Features**, **Sketch**, **Surfaces**, **Evaluate**, **Drawing**, **Assembly**, **Studies** (the workspaces and their tools), **Illustrate** (the Illustrate workspace's manual tools; its tools switch to Illustrate first) and **View**. **Features** starts with **Sketch**, since a part starts from a sketch. Extra keys: E extrude, H hole, and V then a letter for a view: V F front, V B back, V T top, V O bottom, V R right, V L left, V I isometric, V N normal to. In the 3D view the middle button orbits, Shift and the middle button pan, the right button pans and the left button only picks. |
+
+Every style keeps Ctrl+Z (Cmd+Z on a Mac), Ctrl+Y (Cmd+Y on a Mac), Ctrl+S (Cmd+S on a Mac), Ctrl+O (Cmd+O on a Mac), Ctrl+C (Cmd+C on a Mac), Ctrl+X (Cmd+X on a Mac), Ctrl+V (Cmd+V on a Mac), Ctrl+D (Cmd+D on a Mac) and Ctrl+A (Cmd+A on a Mac).
+
+A tool of another workspace switches to it first; a Design tool picked in another workspace goes back to Design first. Sketch tools wait for a sketch, the drawing tools for the drawing sheet, the assembly tools for an assembly: the status bar says what to do first.
+
+> Tip:
+> Inside a sketch, on the drawing sheet, in an assembly and in the other workspaces, letters keep their own meaning there (L line, R rectangle, J joint …) in every style. Delete, Esc, Enter, Tab, Space and the arrows always keep theirs. A key of PartCraft's own layout that your style gave another command does nothing, and the status bar says where its command went.
+
+## Make it your own
+
+1. Pick the style closest to what you want, then click **Customize…**.
+2. On **Keys and menus**, find a command (the search box helps). **Add a key** and press the key, or two keys in a row. Click a key to take it off.
+3. With the ribbon, **Where it sits** moves the command to another tab and panel, to the **File** menu, or to **Keys only**.
+4. On **Mouse**, set the wheel, the buttons that pan a sketch, and what each button does in the 3D view.
+5. Give it a name and click **Save**.
+
+Saving a built-in style makes your own copy ("My Feature tree"); the built-in one never changes. A key given to two commands, or one that would run before a two-letter key could be typed, is shown in red and has to be fixed before you can save.
+
+## Mouse
+
+- **Mouse wheel**: **Scroll up zooms in** (the start) or **Scroll up zooms out**, and how fast. A trackpad pinch always zooms the way your fingers move.
+- **Pan the sketch with**: the middle button, the right button, or both. A right click in a sketch still ends the tool's step. With the optional marking menu (see workflows/partcraft/marking-menu.txt) on, a right click that does not move opens a ring of commands instead (a running sketch tool still gets its step ended).
+- **Drag in the 3D view**: **Each view's own** keeps PartCraft's setting (**Settings** › **PartCraft**: left orbits, or middle orbits). Or set each button to orbit, pan, zoom or nothing; Shift with the orbit button pans. A click without dragging still picks.
+
+## Take it with you
+
+**Export** saves the style in use as a small `.ccinput.json` file; **Import…** adds one, from another computer or a colleague. An imported file can only point at PartCraft's own commands: anything else in it is left out and counted in the status bar. **Delete this style** removes one of your own.
+
+> Note:
+> These settings stay in this browser. **Use this style in every app** under the style cards makes every app open in its matching style (its own toolbar, or a ribbon), with the changes you made in each app. Choosing another style in one app changes only that app.
+
+Related: Keys and mouse (see manual/partcraft/keyboard.txt) · PartCraft settings (see manual/partcraft/settings.txt) · Coming from another parametric modeler (see manual/partcraft/coming-from.txt)

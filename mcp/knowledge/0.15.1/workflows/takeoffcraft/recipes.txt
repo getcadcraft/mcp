@@ -1,0 +1,75 @@
+# TakeoffCraft assistant recipes
+
+App: TakeoffCraft · Kind: workflow · Knowledge pack 0.15.1 (release 0.15.1) · Source: the prompt starters of the app's skill packs
+
+Summary: Requests that are tested with every build, each with the tool calls an assistant makes for it.
+
+## Quantities by item
+
+List what is in the job, item by item.
+
+Ask: What quantities are in {{file}}, by item?
+
+The calls an assistant makes (tested with the examples of skill pack takeoffcraft-estimating):
+
+1. `takeoff_open` {"path":"job.takeoff.json"}
+2. `takeoff_quantities` {"doc":"$t.doc"}
+
+## Quantities by sheet
+
+Group the job's quantities by drawing sheet.
+
+Ask: Give me the quantities in {{file}} by sheet.
+
+The calls an assistant makes (tested with the examples of skill pack takeoffcraft-estimating):
+
+1. `takeoff_open` {"path":"job.takeoff.json"}
+2. `takeoff_quantities` {"doc":"$t.doc","by":"sheet"}
+
+## Price the job
+
+Price the job from each item's material and labor.
+
+Ask: Price {{file}} with materials and labor.
+
+The calls an assistant makes (tested with the examples of skill pack takeoffcraft-estimating):
+
+1. `takeoff_open` {"path":"job.takeoff.json"}
+2. `takeoff_estimate` {"doc":"$t.doc"}
+
+## Count a block into an item
+
+Make a counted item and fill it by counting a block on a drawing sheet.
+
+Ask: Count {{block}} into a new item {{item}} and save the job as {{out}}.
+
+The calls an assistant makes (tested with the examples of skill pack takeoffcraft-estimating):
+
+1. `takeoff_open` {"path":"job.takeoff.json","drawings":["k.dwg"]}
+2. `items_add` {"doc":"$t.doc","items":[{"name":"Prep tables","type":"count","unit":"EA"}]}
+3. `cad_count_add` {"doc":"$t.doc","block":"TABLE-30X48","sheet":"Model","item":"Prep tables"}
+4. `takeoff_save` {"doc":"$t.doc","path":"counted.takeoff.json"}
+
+## Measure a layer into an item
+
+Make a linear item and fill it by measuring a layer of a drawing.
+
+Ask: Measure the {{layer}} layer into a new item {{item}} and save the job as {{out}}.
+
+The calls an assistant makes (tested with the examples of skill pack takeoffcraft-estimating):
+
+1. `takeoff_open` {"path":"job.takeoff.json","drawings":["k.dwg"]}
+2. `items_add` {"doc":"$t.doc","items":[{"name":"Walls","type":"linear","unit":"LF"}]}
+3. `cad_measure` {"doc":"$t.doc","sheet":"Model","item":"Walls","layers":["A-WALL"]}
+4. `takeoff_save` {"doc":"$t.doc","path":"measured.takeoff.json"}
+
+## Export the estimate
+
+Write the estimate as a spreadsheet.
+
+Ask: Export the estimate of {{file}} as a spreadsheet at {{out}}.
+
+The calls an assistant makes (tested with the examples of skill pack takeoffcraft-estimating):
+
+1. `takeoff_open` {"path":"job.takeoff.json"}
+2. `takeoff_export` {"doc":"$t.doc","out":"job.xlsx"}

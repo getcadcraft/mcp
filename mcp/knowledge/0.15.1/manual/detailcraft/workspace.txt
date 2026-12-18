@@ -1,0 +1,87 @@
+# A tour of the screen
+
+App: DetailCraft · Kind: manual · Knowledge pack 0.15.1 (release 0.15.1) · Source: help topic workspace
+
+Summary: Every bar, panel and tab in DetailCraft by its on-screen name, and what each one is for.
+Keywords: screen, layout, toolbar, panels, properties, status bar, reports, interface, ui, tabs
+
+DetailCraft fills the browser window below the app bar. From top to bottom: the toolbar, then three columns (the **Model** panel, the view, the **Properties** panel), then the report tabs, then the status bar.
+
+## The app bar
+
+The slim bar at the very top belongs to the CadCraft site, not to the model. It shows the app name and version, a link to **About DetailCraft**, **Help** (or F1) for this help, **Save for offline**, the screen-mode button and the **Paper** / **Model** switch.
+
+- **Save for offline** keeps DetailCraft, its 3D view and this help in your browser so it opens with no connection. It reads **Offline ready** once saved; click it then for **Save again (get the newest version)** or **Remove the offline copy**. See Working offline (see manual/basics/offline.txt).
+- **Paper** gives a light screen and **Model** a dark one. The 3D view follows at once; nothing in your model changes.
+- The screen-mode button and Ctrl+Shift+F cycle through normal, full screen, and full screen with the bars hidden. Ctrl+Shift+F uses the Control key on every computer, a Mac included. With the bars hidden, point at the top edge of the screen (or tap it) to bring them back. Esc leaves full screen.
+
+## The toolbar
+
+The toolbar has five groups; **File** and **Edit** come first. In a layout with tool rows, a toolbox or tool sets, a **View** group follows them. Hover over a button to see what it does and its key.
+
+| Group | Buttons | What they do |
+|---|---|---|
+| **File** | **New**, **Open**, **Import IFC**, **Save**, **Sample** | Start a model, open a saved `.detailcraft` file (or an older `.detailcraft.json`) or an IFC file, save one, or open the sample frame |
+| **Place** | **Select**, **Beam**, **Column**, **Brace**, **Plate**, **Footing**, **Stair** | The tool the next click in the view uses |
+| **Connect** | **End plates**, **Base plate**, and in **More**: **Shear tabs**, **Splice**, **Gusset**, **Similar** | Add a connection to the selected beam, column or brace, or copy the selected connection to every joint like it |
+| **Edit** | **Undo**, **Redo**, **Copy**, **Paste**, **More** | Step back and forward through edits; copy the selection and paste it. **More** opens a menu with **Cut**, **Copy**, **Paste**, **Paste in place**, **Duplicate**, **Delete**, **Select all** and **Select none**, each with its key |
+| **Output** | **IFC**, **NC files**, **BOM**, **Shop drawing**, **Drawings**, and in **More**: **Bending**, **Weight report by phase**, **KISS file for fabrication software** | Download an export, or open the drawing sheets |
+
+Buttons and menu items that cannot act right now are grayed out, and hovering over one says why. **End plates** needs a selected beam, **Base plate** a selected column, **Similar** a selected connection, **Shop drawing** a model with parts, **Copy** a selected member or footing, and **Paste** something copied. See Copy, paste and duplicate (see workflows/detailcraft/copy-paste.txt).
+
+## The Model panel (left)
+
+- **Model**: the model **Name**. It names every file you save or export.
+- **Grids**: the grid lines and their spacings, and **Apply grids**. See Set up grids and levels (see workflows/detailcraft/grids-and-levels.txt).
+- **Levels**: one row per level (name and elevation in mm), **Add level** and **Apply levels**.
+- **Custom profile**: make your own parametric section. Closed until you open it.
+- **Part marks**: every part mark in the model with its profile, length and count. Click a mark to select the first part with it.
+
+**Grids**, **Levels** and **Custom profile** fold away: click their headings.
+
+## The view (middle)
+
+The view shows the model in 3D. Above it, the view bar has three buttons and a list:
+
+- **3D**: turn around the model freely.
+- **Plan**: look straight down at one level. A list of levels appears beside the buttons. Anything more than 1.5 m above the level is cut away so you can see and click the level clearly.
+- **Elevation**: look straight at one lettered grid line (Grid A, Grid B …). A list of lettered grids appears. Only the steel within its depth of that line is shown (1 m each side unless you set it: **Depth** in the view bar). See Set how deep an elevation looks (see workflows/detailcraft/elevation-depth.txt).
+- The fit button at the right end of the view bar zooms to show the whole model.
+
+Small dots mark every grid intersection at every level. While a placing tool is on, the dot nearest the pointer lights up and the status bar names it, for example "A/2 at Level 1". Colors tell the member types apart: columns, beams, braces and plates each have their own color, bolts and rods another, footings are see-through and rebar is drawn as tubes. Holes show as dark plugs; copes are cut.
+
+How to turn, pan and zoom: Move around the 3D view (see workflows/detailcraft/navigate-3d.txt).
+
+When the model is empty, the view shows a short "Start a model" list. You can also drop a saved model file anywhere on the view to open it.
+
+## The Properties panel (right)
+
+What this panel shows depends on what you are doing, and its heading says which: "Model", "Place a beam", "Beam b2", "End plate connection", "Base plate", "Footing F1", "3 selected" or "Paste".
+
+- **Nothing selected:** a summary of the model (members, connections, footings, parts, marks, bolts, steel and rebar weight, grids, levels).
+- **A placing tool on:** the options for the next piece (profile, material, position, rotation, and for columns **Up to**), a summary of the chosen profile, and an **Add by grid** form for placing without clicking in the view.
+- **A member selected:** its name, profile, material, position, rotation, the coordinates of its two ends, its marks, cut length and weight, its holes and copes, and buttons for connections, its shop drawing and **Delete**.
+- **A connection selected:** every plate, bolt and weld setting, the bolts and weld it makes, its warnings, and **Apply to similar**.
+- **A footing selected:** its position and size, the bottom mat, the starter bars, and the bar marks it uses.
+- **Several things selected:** how many members of each type, connections and footings, their steel weight, and **Copy**, **Duplicate** and **Delete**.
+- **Pasting:** what is on the clipboard, and forms to paste by a typed offset or onto a grid intersection you pick from lists.
+
+Number fields take effect when you press Enter or leave the field. Each change is one step you can undo.
+
+## The report tabs (bottom)
+
+- **Problems**: everything DetailCraft could not build or wants you to check, with a **Select** button on each line. The tab shows the count in brackets.
+- **Bill of materials**: parts, assemblies, and bolts and anchor rods, with weights and a **Download CSV** link. Click a part mark to select that part.
+- **Bending schedule**: every bar mark in every footing, with a **Download CSV** link.
+
+With a tab focused, Left and Right move between tabs.
+
+## The status bar
+
+The bar along the bottom has three parts: the grid intersection under the pointer while placing, the latest message (what just happened, or why something was refused), and running totals of parts, bolts, steel weight and rebar weight. When an action seems to do nothing, read the message here first.
+
+The browser tab title starts with a dot (•) while the model has changes you have not saved.
+
+## On a narrow screen
+
+Below about 760 pixels wide, the 3D view keeps the whole screen and the page does not scroll. The toolbar is one row that you swipe sideways. A bar at the bottom has **Model**, **Properties** and **Reports** (the report tabs); tap one and that panel opens as a sheet over the view. Only one sheet is open at a time, so tapping another button swaps it. Close a sheet with the X in its corner, by tapping its button again, or by tapping the view. DetailCraft is laid out for a desktop or laptop screen; a phone works for looking, not for detailing.

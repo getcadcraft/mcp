@@ -1,0 +1,242 @@
+# CivilCraft commands
+
+App: CivilCraft · Kind: command · Knowledge pack 0.15.1 (release 0.15.1) · Source: the app's input registry
+
+Summary: Every command a person can run in CivilCraft and every tool an assistant can call, by id.
+
+## Commands a person runs (192)
+
+Each line: the command's id, its name in the menus, its group, and its keys when it has any. The ids are stable; menus and ribbons differ by input style.
+
+
+### Design
+
+- `design.alignment`: Alignment (keys: A)
+- `design.alignment-from-line`: Alignment from a line…
+- `design.pad`: Pad (keys: G)
+- `design.pipe`: Pipes (keys: P)
+- `design.profile`: Profile view (keys: R)
+- `design.pvi-add`: Add PVIs (keys: I)
+
+### Drawing
+
+- `cvdraw.line`: Line
+- `cvdraw.polyline`: Polyline
+- `cvdraw.arc`: Arc
+- `cvdraw.tarc`: Tangent arc
+- `cvdraw.arcser`: Arc: Start, End, Radius
+- `cvdraw.arccse`: Arc: Center, Start, End
+- `cvdraw.conic`: Conic arc
+- `cvdraw.circle`: Circle
+- `cvdraw.circled`: Circle: Center, Diameter
+- `cvdraw.circle2`: Circle: 2 points
+- `cvdraw.circle3`: Circle: 3 points
+- `cvdraw.rect`: Rectangle
+- `cvdraw.fillet`: Arc between elements
+- `cvdraw.move`: Move
+- `cvdraw.copy`: Copy
+- `cvdraw.rotate`: Rotate
+- `cvdraw.offset`: Offset
+- `cvdraw.to-feature`: Feature line
+- `cvdraw.to-pad`: Pad
+- `cvdraw.to-parcel`: Parcel
+
+### Edit
+
+- `edit.undo`: Undo (keys: Ctrl+Z)
+- `edit.redo`: Redo (keys: Ctrl+Y)
+- `edit.copy`: Copy points (keys: Ctrl+C)
+- `edit.paste`: Paste points (keys: Ctrl+V)
+- `edit.cut`: Cut (keys: Ctrl+X)
+- `edit.paste-in-place`: Paste in place (keys: Ctrl+Shift+V)
+- `edit.duplicate`: Duplicate (keys: Ctrl+D)
+- `edit.delete`: Delete (keys: Delete)
+- `edit.select-all`: Select all points (keys: Ctrl+A)
+- `edit.select-none`: Select none (keys: Escape)
+- `edit.my-objects`: My objects
+
+### Export
+
+- `export.landxml`: Export LandXML
+- `export.dxf`: Export DXF
+- `export.dwg`: Export DWG…
+- `export.pdf`: Plot to PDF… (keys: Ctrl+P)
+- `export.ifc`: IFC
+
+### File
+
+- `file.new`: New project
+- `file.open`: Open… (keys: Ctrl+O)
+- `file.save`: Save the project (keys: Ctrl+S)
+- `file.close`: Close the project
+- `file.save-as`: Save as… (keys: Ctrl+Shift+S)
+
+### GIS
+
+- `gis.crs`: Coordinate system…
+- `gis.import`: Import GIS data…
+- `gis.export`: Export GIS data…
+- `gis.basemap`: Map layers…
+- `gis.analysis`: Analyze
+- `gis.table`: Attribute table
+
+### Landscape workspace
+
+- `landscape.plant`: Plant
+- `landscape.bed`: Planting bed
+- `landscape.hedge`: Hedge
+- `landscape.platform`: Platform
+- `landscape.berm`: Berm
+- `landscape.swale`: Swale
+- `landscape.area`: Grading area
+- `landscape.spot`: Spot elevation
+- `landscape.contour`: Edit a contour
+- `landscape.slope`: Slope analysis
+- `landscape.flow`: Flow arrows and ponding
+- `landscape.paving`: Paving
+- `landscape.path`: Path
+- `landscape.wall`: Wall
+- `landscape.kerb`: Curb
+- `landscape.ramp`: Ramp
+- `landscape.steps`: Steps
+- `landscape.head`: Irrigation head
+- `landscape.lateral`: Lateral pipe
+- `landscape.main`: Mainline
+- `landscape.valve`: Valve
+- `landscape.drip`: Drip line
+- `landscape.poc`: Point of connection
+- `landscape.coverage`: Show irrigation coverage
+- `landscape.check`: Check the irrigation system
+- `landscape.schedule`: Plant schedule
+- `landscape.freeform`: Freeform object
+- `landscape.sheets`: Landscape sheets
+- `landscape.ifc`: Export landscape IFC
+- `landscape.size`: Show at planting size
+- `landscape.labels`: Plant labels
+
+### Measure and label
+
+- `measure.two-point`: 3D measure
+- `measure.station`: Station and offset
+- `measure.label-soe`: Label station and offset
+- `measure.label-point`: Label a point
+- `measure.label-slope`: Label a slope
+- `measure.label-bearing`: Label line or curve
+- `measure.labels`: Labels
+- `survey.inverse`: Inverse
+- `survey.best-fit`: Best fit
+
+### Power lines workspace
+
+- `powerlines.line`: Overhead line
+- `powerlines.support`: Support
+- `powerlines.route`: Cable route
+- `powerlines.equip`: Equipment
+- `powerlines.obstacle`: Obstacle
+- `powerlines.profile`: Line profile
+- `powerlines.rules`: Load cases and limits
+- `powerlines.stringing`: Stringing tables
+- `powerlines.quantities`: Quantities
+- `powerlines.sheets`: Sheets and report
+- `powerlines.gis`: Export to GIS
+- `powerlines.don-out`: Save a study file (.DON)
+- `powerlines.don-in`: Open a study file (.DON)
+
+### Settings and help
+
+- `app.settings`: Settings (keys: Ctrl+,)
+- `app.palette`: Find a command (keys: Ctrl+K)
+- `app.help`: Help (keys: F1)
+- `app.about`: About CivilCraft
+
+### Surface
+
+- `surface.breakline`: Breakline (keys: B)
+- `surface.boundary`: Boundary (keys: O)
+- `surface.cad-open`: Linework from a drawing…
+- `surface.scan-start`: Scan…
+- `surface.feature`: Feature line (keys: L)
+- `surface.fl-trim`: Trim line
+- `surface.fl-extend`: Extend line
+- `surface.fl-break`: Break line
+- `surface.fl-join`: Join lines
+- `surface.fl-reverse`: Reverse line
+- `surface.fl-terrain`: Add to terrain
+- `surface.fl-group`: Add to feature group
+- `surface.fl-offset`: Stepped offset
+- `surface.fl-slope`: Slope to surface
+- `surface.fl-long`: Longitudinal feature
+- `surface.fl-team`: Team lines
+- `surface.design-point`: Design point
+- `surface.point-groups`: Point groups…
+- `surface.parcel-row`: Right of way…
+- `surface.table-parcels`: Add a parcel table…
+- `surface.table-courses`: Add a course table…
+- `surface.table-points`: Add a point table…
+- `surface.sections`: Cross sections (keys: X)
+- `surface.mass`: Masses
+- `surface.river`: River
+- `surface.ground-contours`: Terrain from contours
+- `surface.corridor-templates`: Corridor templates
+- `surface.terrain-templates`: Terrain templates
+- `surface.terrains`: Terrains…
+- `surface.feature-groups`: Feature groups…
+- `surface.corridors`: Corridors…
+- `surface.offset-alignment`: Offset alignment…
+- `surface.surface-merge`: Merge and clip
+- `surface.issues`: Issues (BCF)…
+- `surface.utilities`: Utility networks…
+- `surface.util-run`: Utility run
+- `surface.parking`: Parking lot…
+- `surface.fences`: Fences…
+- `surface.erosion`: Erosion control…
+- `surface.water`: Water mains…
+- `surface.eg-rain`: Make it rain…
+- `surface.eg-earthwork`: Earthwork balancer…
+- `surface.eg-route`: Best route…
+- `surface.section-lines`: Saved section lines…
+- `surface.sample-lines`: Sample lines…
+- `surface.mass-options`: Massing options from BimCraft…
+- `surface.solar`: Solar arrays…
+- `surface.eg-pond`: Detention ponds…
+- `surface.eg-site`: Address to site…
+- `surface.eg-progress`: Progress from surveys…
+- `surface.asbuilt`: As-built check…
+- `surface.geo-soil`: Soils and slopes…
+- `surface.geo-road`: Junctions and striping…
+- `surface.geo-survey`: Survey adjustment…
+- `surface.geo-mine`: Open pits…
+- `surface.geo-link`: Radio links…
+- `surface.geo-rail`: Rail turnouts…
+- `surface.free-section`: Free section
+- `surface.ramp`: Ramp or sloped pad
+- `surface.landscape`: Landscape workspace
+- `surface.powerlines`: Power lines workspace
+- `surface.measure`: Measure (keys: M)
+- `surface.grades`: Grades and elevations (keys: E)
+- `surface.points`: Points
+- `surface.triangles`: Triangles
+- `surface.edit-boundary`: Edit boundary
+- `surface.boundary-remove`: Remove boundary
+- `surface.boundary-extract`: Extract boundary
+- `surface.tin-tri`: Delete triangle
+- `surface.tin-add`: Add point
+- `surface.tin-rm`: Remove point
+- `surface.tin-flip`: Flip edge
+- `surface.tin-line`: Delete by line
+- `surface.tin-unedit`: Remove edits
+- `surface.tin-reset`: Retriangulate
+- `surface.surface-volume`: Volume between surfaces
+- `surface.station-offset`: Civil input
+- `surface.create-points`: Create points
+
+### View
+
+- `view.select`: Select (keys: V)
+- `view.fit`: Fit (keys: F)
+- `view.view3d`: 3D view (keys: D)
+- `view.problems`: Problems (keys: Ctrl+Shift+M) (only where the app offers it)
+
+## Tools an assistant calls
+
+Not listed in this pack: the tool list is read from the lab source, which does not stand for this release. Ask the app itself (tools/list) for the tools it has.

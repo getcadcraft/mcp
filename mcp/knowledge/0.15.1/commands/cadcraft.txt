@@ -1,0 +1,464 @@
+# CadCraft commands
+
+App: CadCraft · Kind: command · Knowledge pack 0.15.1 (release 0.15.1) · Source: the app's input registry
+
+Summary: Every command a person can run in CadCraft and every tool an assistant can call, by id.
+
+## Commands a person runs (408)
+
+Each line: the command's id, its name in the menus, its group, and its keys when it has any. The ids are stable; menus and ribbons differ by input style.
+
+
+### 3D
+
+- `3d.extrude`: Extrude (only where the app offers it)
+- `3d.presspull`: Push or pull (only where the app offers it)
+- `3d.box`: Box (only where the app offers it)
+- `3d.cylinder`: Cylinder (only where the app offers it)
+- `3d.wedge`: Wedge (only where the app offers it)
+- `3d.move`: Move in 3D (only where the app offers it)
+- `3d.copy`: Copy in 3D (only where the app offers it)
+- `3d.rotate`: Rotate in 3D (only where the app offers it)
+- `3d.erase`: Erase in 3D (only where the app offers it)
+- `3d.orbit`: Orbit (only where the app offers it)
+- `3d.revolve`: Revolve (only where the app offers it)
+- `3d.sweep`: Sweep (only where the app offers it)
+- `3d.union`: Union (only where the app offers it)
+- `3d.subtract`: Subtract (only where the app offers it)
+- `3d.intersect`: Intersect (only where the app offers it)
+- `3d.view-iso`: Iso view (only where the app offers it)
+- `3d.view-top`: Top view (only where the app offers it)
+- `3d.view-bottom`: Bottom view (only where the app offers it)
+- `3d.view-front`: Front view (only where the app offers it)
+- `3d.view-back`: Back view (only where the app offers it)
+- `3d.view-left`: Left view (only where the app offers it)
+- `3d.view-right`: Right view (only where the app offers it)
+- `3d.persp`: Perspective (only where the app offers it)
+- `3d.parallel`: Parallel (only where the app offers it)
+- `3d.view-all`: Zoom to everything (only where the app offers it)
+- `3d.shaded`: Shaded (only where the app offers it)
+- `3d.edges`: Shaded with edges (only where the app offers it)
+- `3d.hidden`: Hidden line (only where the app offers it)
+- `3d.wire`: Wireframe (only where the app offers it)
+- `3d.xray`: X-ray (only where the app offers it)
+- `3d.concept`: Conceptual (only where the app offers it)
+- `3d.glbout`: Export GLB (only where the app offers it)
+- `3d.objout`: Export OBJ (only where the app offers it)
+- `3d.stlout`: Export STL (only where the app offers it)
+
+### Annotate
+
+- `annotate.dimlinear`: Linear dimension
+- `annotate.dimaligned`: Aligned dimension
+- `annotate.dimangular`: Angular dimension
+- `annotate.dimradius`: Radius dimension
+- `annotate.dimdiameter`: Diameter dimension
+- `annotate.mleader`: Multileader
+- `annotate.dimcontinue`: Continue dimension
+- `annotate.dimbaseline`: Baseline dimension
+- `annotate.dimordinate`: Ordinate dimension
+- `annotate.dimarc`: Arc length dimension
+- `annotate.dimjogged`: Jogged radius dimension
+- `annotate.dimjogline`: Jog on a dimension line
+- `annotate.qdim`: Quick dimension
+- `annotate.dimbreak`: Break dimension lines
+- `annotate.dimspace`: Space dimensions evenly
+- `annotate.diminspect`: Inspection dimension
+- `annotate.dimoverride`: Override dimension settings
+- `annotate.dimreassociate`: Tie dimension to objects
+- `annotate.dimrebuild`: Rebuild dimensions from loose pieces
+- `annotate.dimdisassociate`: Free dimension from objects
+- `annotate.centermark`: Center mark
+- `annotate.centerline`: Center line
+- `annotate.mleaderedit`: Add or remove leader lines
+- `annotate.chamfernote`: Chamfer note
+- `annotate.holenote`: Hole note
+- `annotate.threadnote`: Thread note
+- `annotate.cborenote`: Counterbore note
+- `annotate.csinknote`: Countersink note
+- `annotate.mleaderalign`: Align multileaders
+- `annotate.mleadercollect`: Collect multileaders
+- `annotate.objectscale`: Annotation scales of objects
+- `annotate.annoallvisible`: Show annotative objects at all scales
+- `annotate.revcloud`: Revision cloud
+- `annotate.txt2mtxt`: Text to paragraph text
+- `annotate.txtrecover`: Text from lines
+- `annotate.breakline`: Break line
+- `annotate.legacytext`: Old font text to Unicode
+- `annotate.reviewlink`: Review link
+- `annotate.redline`: Redline to revision
+- `annotate.table`: Table
+- `annotate.tabledit`: Edit a table
+- `annotate.tablestyle`: Table styles
+- `annotate.tableexport`: Table to CSV
+- `annotate.tablepaste`: Paste cells as a table
+- `annotate.datalink`: Data link (CSV file)
+- `annotate.datalinkupdate`: Update data links
+- `annotate.field`: Field
+- `annotate.updatefield`: Update fields
+- `annotate.dwgprops`: Drawing properties
+
+### Blocks
+
+- `blocks.credits`: Credits table
+- `blocks.bomzone`: BOM zone
+- `blocks.bomtable`: BOM table
+- `blocks.bomedit`: BOM columns
+- `blocks.bomupdate`: Update BOM tables
+- `blocks.bomexport`: Export BOM as CSV
+- `blocks.tags`: Tags
+- `blocks.diagram`: Diagram from text…
+- `blocks.gds`: View an IC layout (GDSII)…
+- `blocks.ole`: OLE objects in this drawing…
+- `blocks.make`: Make a block
+- `blocks.insert`: Insert a block
+- `blocks.library`: Library
+- `blocks.bedit`: Edit a block
+- `blocks.bconstruction`: Construction geometry
+- `blocks.attdef`: Define an attribute
+- `blocks.burst`: Burst block
+- `blocks.ncopy`: Copy from block or link
+- `blocks.count`: Count blocks
+- `blocks.xattach`: Link a drawing
+- `blocks.xref`: Linked drawings
+- `blocks.delblocks`: Delete blocks
+- `blocks.dataextraction`: Data extraction
+- `blocks.counttable`: Block count table
+- `blocks.palette`: Blocks panel
+- `blocks.content`: Content
+- `blocks.toolpalettes`: Tool palettes
+- `blocks.bconvert`: Convert repeats to blocks
+- `blocks.bsearch`: Find blocks
+- `blocks.breplace`: Replace blocks
+- `blocks.pasteblock`: Paste as block
+- `blocks.blockreplace`: Replace block
+- `blocks.minsert`: Insert in rows and columns
+- `blocks.eattedit`: Edit attributes
+- `blocks.battman`: Attribute manager
+- `blocks.refedit`: Edit in place
+- `blocks.exportpoints`: Export points
+
+### Drafting aids
+
+- `aids.osnap`: Object snap (keys: F3)
+- `aids.grid`: Grid (keys: F7)
+- `aids.gsnap`: Grid snap (keys: F9)
+- `aids.ortho`: Ortho (keys: F8)
+- `aids.polar`: Polar tracking (keys: F10)
+- `aids.otrack`: Object snap tracking (keys: F11)
+- `aids.dyn`: Dynamic input (keys: F12)
+- `aids.lwt`: Show line weights
+- `aids.plotshow`: Show plot styles
+- `aids.rulers`: Show rulers
+- `aids.guides`: Show guides
+
+### Draw
+
+- `draw.line`: Line
+- `draw.pline`: Polyline
+- `draw.wall`: Wall
+- `draw.door`: Door
+- `draw.window`: Window
+- `draw.opening`: Pick door or window
+- `draw.openingmode`: Openings when stretched
+- `draw.circle`: Circle
+- `draw.arc`: Arc
+- `draw.arc-3p`: Arc: 3-Point
+- `draw.arc-sce`: Arc: Start, Center, End
+- `draw.arc-sca`: Arc: Start, Center, Angle
+- `draw.arc-scl`: Arc: Start, Center, Length
+- `draw.arc-sea`: Arc: Start, End, Angle
+- `draw.arc-sed`: Arc: Start, End, Direction
+- `draw.arc-ser`: Arc: Start, End, Radius
+- `draw.arc-cse`: Arc: Center, Start, End
+- `draw.arc-csa`: Arc: Center, Start, Angle
+- `draw.arc-csl`: Arc: Center, Start, Length
+- `draw.arc-con`: Arc: Continue
+- `draw.rectang`: Rectangle
+- `draw.polygon`: Polygon
+- `draw.ellipse`: Ellipse
+- `draw.svgin`: Bring in an SVG drawing
+- `draw.readyoutline`: Ready outlines
+- `draw.text`: Single-line text
+- `draw.mtext`: Paragraph text
+- `draw.textstyle`: Text style
+- `draw.textpath`: Text along a curve
+- `draw.mline`: Multiline
+- `draw.hatch`: Hatch
+- `draw.hatchsel`: Hatch selected objects
+- `draw.gradient`: Gradient fill
+- `draw.hatchlib`: Hatch library and pattern editor
+- `draw.shapefill`: Fill a closed shape
+- `draw.point`: Point
+- `draw.circle-ttr`: Circle: tangent, tangent, radius
+- `draw.circle-ttt`: Circle: tangent, tangent, tangent
+- `draw.xline`: Construction line
+- `draw.ray`: Ray
+- `draw.sketchlive`: Sketch with a pen
+- `draw.sketchfix`: Clean up pen strokes
+- `draw.divide`: Divide
+- `draw.measure-along`: Measure along
+- `draw.boundary`: Boundary
+- `draw.blend`: Blend curves
+- `draw.region`: Region
+- `wall.line`: Wall
+- `wall.rect`: Wall rectangle
+- `wall.rectrot`: Rotated wall rectangle
+- `wall.polygon`: Wall polygon
+- `wall.arccentre`: Wall arc
+- `wall.arctangent`: Tangent wall arc
+- `wall.pick`: Walls from lines
+- `wall.trace`: Trace outline
+- `draw.conic`: Conic arc
+- `draw.qr`: QR code
+
+### Edit
+
+- `edit.undo`: Undo (keys: Ctrl+Z)
+- `edit.redo`: Redo (keys: Ctrl+Y, Ctrl+Shift+Z)
+- `edit.copy`: Copy to the clipboard (keys: Ctrl+C)
+- `edit.paste`: Paste (keys: Ctrl+V)
+- `edit.cut`: Cut (keys: Ctrl+X)
+- `edit.cut-base`: Cut with a base point
+- `edit.paste-in-place`: Paste in place (keys: Ctrl+Shift+V)
+- `edit.paste-picture`: Paste a picture
+- `edit.paste-area`: Paste a copied area
+- `edit.duplicate`: Duplicate and move (keys: Ctrl+D)
+- `edit.delete`: Delete (keys: Delete)
+- `edit.select-all`: Select all (keys: Ctrl+A)
+- `edit.select-none`: Select none (keys: Escape)
+- `edit.qselect`: Quick select
+- `edit.selection-sets`: Selection sets
+- `edit.similar`: Select similar
+- `edit.selline`: Select all lines
+- `edit.selcrv`: Select all curves (arcs, circles, ellipses, polylines, splines)
+- `edit.selarc`: Select all arcs
+- `edit.selcircle`: Select all circles
+- `edit.selpoly`: Select all polylines
+- `edit.selhatch`: Select all hatches
+- `edit.selblock`: Select all blocks
+- `edit.selpoint`: Select all points
+- `edit.seldim`: Select all dimensions
+- `edit.seltext`: Select all text
+- `edit.selcolor`: Select all of a color
+- `edit.sellayer`: Select all on a layer
+- `edit.seldup`: Select the duplicates
+- `edit.selall`: Select everything (adds to the selection)
+- `edit.selnone`: Clear the selection
+- `edit.selinvert`: Invert the selection
+- `edit.sellast`: Select the last object drawn
+- `edit.selprev`: Select the previous selection
+- `edit.find`: Find and replace
+
+### File
+
+- `file.new`: New drawing
+- `file.open`: Open… (keys: Ctrl+O)
+- `file.save`: Save (keys: Ctrl+S)
+- `file.saveas`: Save as… (keys: Ctrl+Shift+S)
+- `file.close`: Close the drawing
+- `file.plot`: Plot to PDF… (keys: Ctrl+P)
+- `file.samples`: Open a sample
+- `file.whohas`: Who has a drawing open
+- `file.etransmit`: Pack the drawing with its files
+- `file.svgout`: file.svgout
+- `file.aiout`: file.aiout
+- `file.previewfile`: Look at saved previews
+- `file.gisimport`: Import GIS data
+- `file.audit`: Check and repair the drawing
+- `file.checkstandards`: Check the drawing against standards
+- `file.standards`: Standards files
+- `file.reviewchanges`: Review changes
+- `file.recover`: Recover a damaged file
+- `file.laser`: Laser
+- `file.boxjoint`: Box with finger joints
+
+### Layers
+
+- `layers.manager`: Layer manager
+- `layers.state`: Layer states
+- `layers.iso`: Isolate layers
+- `layers.uniso`: Undo isolate
+- `layers.off`: Layer off
+- `layers.frz`: Freeze layer
+- `layers.mcur`: Make the object's layer current
+- `layers.move-selection`: Move the selected objects to another layer
+- `layers.copy-selection`: Copy the selected objects onto another layer
+- `layers.duplicate`: Copy a layer: its settings and its objects, as 'name copy'
+- `layers.on`: Turn all layers on
+- `layers.thw`: Thaw all layers
+- `layers.mrg`: Merge layers
+- `layers.laytrans`: Translate layers
+- `layers.del`: Delete a layer
+- `layers.rename`: Rename
+
+### Modify
+
+- `wall.split`: Split wall
+- `wall.splitgap`: Split with gap
+- `wall.delsegment`: Delete segment
+- `wall.connect`: Rejoin walls
+- `wall.corner`: Join walls
+- `wall.editdim`: Edit by dimension
+- `wall.offset`: Offset wall
+- `wall.boxstretch`: Box stretch
+- `wall.alignlock`: Align and lock
+- `wall.lockdim`: Lock dimension
+- `wall.gridlock`: Lock to grid line
+- `wall.unlock`: Unlock wall
+- `wall.locks`: List locks
+- `wall.disallow`: Disallow join
+- `wall.joinstyle`: Join style
+- `wall.joins`: Find joins
+- `modify.move`: Move
+- `modify.copy`: Copy
+- `modify.mocoro`: MOCORO
+- `modify.rotate`: Rotate
+- `modify.scale`: Scale
+- `modify.mirror`: Mirror
+- `modify.stretch`: Stretch
+- `modify.offset`: Offset
+- `modify.mledit`: Multiline edit
+- `modify.trim`: Trim
+- `modify.extend`: Extend
+- `modify.fillet`: Fillet
+- `modify.chamfer`: Chamfer
+- `modify.explode`: Explode
+- `modify.erase`: Erase
+- `modify.array`: Array
+- `modify.arraypath`: Array along a path
+- `modify.arrayedit`: Edit array
+- `modify.arrayclose`: Close array source
+- `modify.arrayassoc`: Arrays stay editable (on or off)
+- `modify.hatchgb`: Boundary from hatch
+- `modify.tween`: Tween curves
+- `modify.join`: Join
+- `modify.matchprop`: Match properties
+- `modify.break`: Break
+- `modify.lengthen`: Lengthen
+- `modify.overkill`: Delete duplicates
+- `modify.geomclean`: Find small gaps and angle errors
+- `modify.draworder`: Draw order
+- `modify.texttofront`: Text to front
+- `modify.hatchtoback`: Hatches to back
+- `modify.flatten`: Flatten to 2D
+- `modify.align`: Align
+- `modify.alignpanel`: Align and distribute
+- `modify.bestfit`: Best fit onto points
+- `modify.chspace`: Change space
+- `modify.extrim`: Trim to one side
+- `modify.offsetgaptype`: Offset corner style
+- `modify.group`: Group
+- `modify.ungroup`: Ungroup
+- `modify.groupedit`: Edit group
+- `modify.pickstyle`: Group selection on or off
+
+### Parametric
+
+- `param.auto`: Auto constrain
+- `param.geom`: Geometric constraint
+- `param.dim`: Dimensional constraint
+- `param.parameters`: Parameters
+- `param.horizontal`: Horizontal
+- `param.vertical`: Vertical
+- `param.parallel`: Parallel
+- `param.perpendicular`: Perpendicular
+- `param.coincident`: Coincident
+- `param.tangent`: Tangent
+- `param.equal`: Equal
+- `param.fix`: Fix
+- `param.collinear`: Collinear
+- `param.concentric`: Concentric
+- `param.symmetric`: Symmetric
+- `param.dclinear`: Linear dimensional
+- `param.dcaligned`: Aligned dimensional
+- `param.dcangular`: Angular dimensional
+- `param.dcradius`: Radius dimensional
+- `param.dcdiameter`: Diameter dimensional
+- `param.dcconvert`: Convert dimensions
+- `param.delete`: Delete constraints
+- `param.bars-show`: Show constraint bars
+- `param.bars-hide`: Hide constraint bars
+- `param.dcdisplay`: Show or hide dimensional constraints
+- `param.swbout`: Macro for SolidWorks (.swb)
+
+### Settings and help
+
+- `app.settings`: Settings (keys: Ctrl+,)
+- `app.palette`: Find a command (keys: Ctrl+K)
+- `app.help`: Help (keys: F1)
+- `app.about`: About CadCraft
+
+### Sheets
+
+- `sheets.layout`: New sheet
+- `sheets.mview`: Viewport
+- `sheets.vpclip`: Clip viewport
+- `sheets.vphide`: Hide in viewport
+- `sheets.vpshow`: Show in viewport
+- `sheets.makeviewport`: Make viewport
+- `sheets.pagesetup`: Page setup
+- `sheets.plotstyles`: Plot style tables
+
+### Tools
+
+- `tools.dist`: Measure distance
+- `tools.area`: Area
+- `tools.measuregeom`: Measure (radius, angle …)
+- `tools.isodraft`: Isometric drafting
+- `tools.isoplane`: Next isometric plane
+- `tools.massprop`: Section properties
+- `tools.xdlist`: List extended data
+- `tools.xdata`: Edit extended data
+- `tools.regapp`: Register application
+- `tools.compare`: Compare settings…
+- `tools.history`: Drawing history…
+- `tools.floors`: Floors
+- `tools.classes`: Classes…
+- `tools.documents`: Documents…
+- `tools.appload`: Load application…
+- `tools.script`: Run script…
+- `tools.aliasedit`: Edit aliases…
+- `tools.optionkeys`: Option letters…
+- `tools.lispedit`: LISP editor…
+- `tools.shortcuts`: Keyboard shortcuts…
+
+### View
+
+- `view.extents`: Zoom extents
+- `view.window`: Zoom window
+- `view.previous`: Zoom previous
+- `view.zoomin`: Zoom in
+- `view.zoomout`: Zoom out
+- `view.ucs`: UCS: set origin and angle
+- `view.ucs-object`: UCS: align to an object
+- `view.ucs-world`: UCS: back to World
+- `view.split-2v`: Split side by side
+- `view.split-2h`: Split stacked
+- `view.split-4`: Four panes
+- `view.split-1`: One pane
+- `view.linkviews`: Link the panes' views
+- `view.isolateobjects`: Isolate objects
+- `view.hideobjects`: Hide objects
+- `view.fill`: Fill on or off
+- `view.unisolateobjects`: Show hidden objects
+- `view.laylockfade`: Locked layer fade
+- `view.editfade`: Fade the rest while editing inside
+- `view.touch-crosshair`: Offset crosshair for fingers
+- `view.modelbg`: Model space background color
+- `view.originmark`: Marker at the origin (0,0)
+- `view.turn-left`: Turn the view 90° left
+- `view.turn-right`: Turn the view 90° right
+- `view.turn-world`: Back to world
+- `view.maplayers`: Map layers…
+- `view.autosheet`: Lay out sheets for me
+- `view.pcattach`: Attach a point cloud…
+- `view.pointcloud`: Point cloud options
+- `view.open3d`: Open in ModelCraft (only where the app offers it)
+- `view.model`: Model tab
+- `view.3d`: 3D tab
+- `view.cmdhistory`: Command history (keys: F2)
+
+## Tools an assistant calls
+
+Not listed in this pack: the tool list is read from the lab source, which does not stand for this release. Ask the app itself (tools/list) for the tools it has.

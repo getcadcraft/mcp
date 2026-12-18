@@ -1,0 +1,116 @@
+# Get started with PartCraft
+
+App: PartCraft · Kind: manual · Knowledge pack 0.15.1 (release 0.15.1) · Source: help topic getting-started
+
+Summary: What PartCraft does today, what your browser needs, and a first part in ten minutes, from sketch to saved file.
+Keywords: start, first run, quick start, introduction, tutorial, first part, plate, parametric, part modeler, list of files, file list, CSV, spreadsheet, file register
+
+PartCraft is the parametric part and assembly app of the CadCraft family. You draw a 2D sketch, tie it down with relations and dimensions, turn it into a solid with features such as extrude, revolve and hole, and change any number later: the part rebuilds from its history. Parts then go into assemblies, where joints place them and let you check the motion.
+
+What this build does:
+
+| Job | What you get |
+|---|---|
+| Sketches | Lines, rectangles, circles, arcs, points and centerlines, with relations and dimensions, and a live state: under, fully or over defined |
+| Solid features | Extrude, cut, revolve, revolved cut, simple and counterbored holes, linear and circular patterns, mirror, fillets and chamfers on straight edges between flat faces, and shells and drafts on flat faces. Sweeps and lofts with the Exact Solids add-on switched on. For the rest that needs an exact kernel see What is not built yet (see manual/partcraft/not-built-yet.txt) |
+| History | Edit any feature's numbers, suppress, roll back, reorder and delete, with undo |
+| Assemblies | Parts joined by rigid, revolute and slider joints, a clash check and a motion check |
+| Drawings | One or more sheets with front, top, right and isometric views, sections, details, auxiliary, broken and flat pattern views you can move, overall sizes, datums, feature control frames and surface finish symbols, exported as PDF |
+| Files | Its own part and assembly files; STL, 3MF, exact STEP, DXF and PDF out |
+
+Everything runs in your browser, on your computer. **Nothing is uploaded.** See Files: open, save and export (see manual/partcraft/files.txt) for where files go.
+
+## What you need
+
+- A current Chrome, Edge, Firefox or Safari with **WebGL** (3D graphics) and **WebAssembly** turned on. Both are on by default. The solid geometry is built by a WebAssembly mesh kernel that loads with the app: see The mesh kernel (see manual/partcraft/solid-kernels.txt).
+- A mouse is easiest. A trackpad works, and touch screens work for viewing and simple sketching: see Trackpad, touch and small screens (see manual/partcraft/trackpad-and-touch.txt).
+- A screen at least 1280 pixels wide shows the whole toolbar in one row. Narrower windows scroll the toolbar sideways; on a phone the panels open as sheets from a bar at the bottom.
+
+More about browsers: Browsers and computers (see manual/basics/browsers.txt).
+
+> Note:
+> PartCraft runs in the browser, and on the desktop inside CadCraft Studio. Cloud saving is not available yet: you open parts from your computer and save them back to it as files.
+
+## Open PartCraft
+
+1. Open PartCraft.
+2. Wait while the screen says "Loading the solid kernel…". This takes a moment the first time.
+3. You see an empty 3D view with three base planes, the history on the left ("Part1", then Front plane, Top plane, Right plane) and a box in the view headed "Start a part".
+4. The chip near the right end of the status bar says "Mesh kernel": PartCraft builds every part with the mesh kernel in this version, so round faces are flat facets. You can start modeling straight away.
+
+If the view says the browser cannot show 3D, or the kernel did not load, see Troubleshooting (see manual/partcraft/troubleshooting.txt).
+
+**Recent files on the start screen** appear as tiles with a small picture of each file as it looked at its last save; the two buttons beside **Recent files** switch to a plain list and back. The pictures stay on this computer, are never sent anywhere, and go when you take a file off the list. **Add a description** under a tile or row takes one line of your own words (up to 200 characters); it is kept with that file's entry on this computer only, not written into the file. Files are listed in Chrome, Edge and CadCraft Studio; where saving is a download, the picture goes to the file you opened. Press Enter to keep a description, or Escape to leave it as it was. The start screen shows the six newest files and remembers for each app whether you chose tiles or the list. A file not saved since the pictures arrived shows a plain icon until its next save. In the lab build, **Save list** under the list saves recent-files.csv, a spreadsheet file with one line for each file of this app in the recent list: name, folder, size in bytes, last changed, last opened, last saved here and your description. It includes the files past those shown, up to the twenty the app keeps, so it is a list of recent files and not of every file in a folder. In a browser the file is downloaded and the folder column is empty; CadCraft Studio asks where to save it. A file saved as a download has no size. Text that a spreadsheet would run as a formula is kept as text, with an apostrophe in front. A phone's short start card does not show the button.
+
+## Your first part: a plate with a hole
+
+You will make a 60 × 40 mm plate, 10 mm thick, with a 6 mm hole through it. Units are millimeters.
+
+### Sketch the outline
+
+1. Click **Front plane** in the history on the left. The plane highlights in the view.
+2. Choose **Sketch** in the toolbar, or press S. The view turns to look straight at the plane, and the Line tool is active.
+3. Press R for the Rectangle tool.
+4. Move the pointer onto the origin (the small red circle with a cross). A small square shows that it snaps. Click.
+5. Move up and to the right and click again. You have a rectangle. Its lines are blue: blue means they can still move.
+
+### Give it sizes
+
+1. Press D for the Dimension tool.
+2. Click the top line, then click a little above it. A number box opens with the current length.
+3. Type `60` and press Enter. The rectangle changes to 60 mm wide.
+4. Click the left line, then click a little to the left of it. Type `40` and press Enter.
+
+The chip at the top left of the view now says **Fully defined** and the lines turn to ink (black on the Paper theme, light on the Model theme). Every point and size is fixed.
+
+> Tip:
+> If you started the rectangle away from the origin, the chip still says "Under defined · 2 degrees of freedom". Press S for Select, click one corner, Shift+click the origin, then choose **• Coincident** in the right panel.
+
+### Extrude it
+
+1. Choose **Exit** in the toolbar, or press Esc until the sketch closes (usually twice).
+2. Choose **Extrude**. A 10 mm solid appears. "Extrude1" is added to the history, with "Sketch1" indented under it.
+3. The right panel shows the extrude's settings. To change the thickness, type a new number in **Depth (mm)** and press Enter or Tab. The part rebuilds at once.
+
+### Add the hole
+
+1. Click the large flat face at the front of the plate (the end of the extrusion). The whole face highlights and the right panel says **Face**.
+2. Choose **Sketch on this face** in the right panel.
+3. Press P for the Point tool and click near the middle of the face.
+4. Choose **Exit**.
+5. Choose **Hole**. A 6 mm hole goes through the plate. Change **Diameter (mm)** in the right panel if you like.
+
+The **Part** box at the bottom left now reads a volume, a surface area, the size (60 × 40 × 10 mm) and "Through holes: 1".
+
+### Save it
+
+1. Press Ctrl+S (Cmd+S on a Mac) or choose **Save**.
+2. Your browser downloads `Part1.partcraft.json` to its downloads folder. The file holds the whole history: open it again with **Open** to keep editing.
+
+To rename the part first, click empty space in the view so nothing is selected and type a new **Name** in the right panel.
+
+## Lessons
+
+Press **Lessons** in the app bar for short guided lessons. Each step ticks itself off when your part shows it was done, however you did it.
+
+- **Your first part**: sketch a shape, make a solid, cut a hole.
+- **Add a hole**: pick a face, drill it with **Hole here** or **Hole**, send it through and give it your own size.
+- **Round the edges**: round one edge with **Fillet**, set the radius, then bevel another with **Chamfer**.
+- **Get ready to print**: run the check for 3D printing, read it and save an STL or 3MF file.
+
+Press **Start** on a lesson. Tick **Mentor mode** to get a **Give me a hint** button that names the tool to use and makes its button pulse for three seconds (a step done by clicking in the view has no button). A finished lesson earns a badge. Your progress stays in this browser. The panel lies over the right side of the window: close it with × to reach what is under it, and the lesson goes on.
+
+In the lab build, **Show me** on the running step draws a pointer from the panel to what to press next, switching to the Design workspace or the ribbon tab that holds it when needed. For a step done in the view it points at a flat face or an edge on screen, or says what to click. It only points: it presses nothing and leaves your part as it is. Any click or key removes it. When the Lessons panel would cover the spot, the panel moves to the other side. When a floating card lies over the button, Show me says so: close the card and press it again. If your system asks for reduced motion, the pointer appears on the target without gliding.
+
+In the lab build, **Tour of the screen** shows you where things are on the screen you have. Open it from **Help** or from the quiet link on the start card; it never opens by itself. A card and a pointer go to each area in turn: the tools, the 3D view, the feature tree, Properties, command search and Help, saying what each is for. A stop that your layout does not show is skipped, so it follows the layout you chose. **Next** and **Back** step through it, and so do the right and left arrow keys; **Close** or Esc ends it. The card stays clear of what it points at and fits a narrow window. It presses nothing and changes no file, setting or Undo step. If your system asks for reduced motion, the pointer appears without gliding.
+
+In the lab build, a first start offers a short card: **Show me around** opens it, and its second step, **Choose your layout**, draws up to four screen layouts with the one in use selected. Pick one and the app changes at once; going on without a pick keeps what you have. The last step offers the **Tour of the screen** for the layout you chose. The first thing you draw closes the card, and on a phone the layout step is left out.
+
+## Where to go next
+
+- Draw your first sketch (see workflows/partcraft/sketch-basics.txt) and Fully define a sketch (see workflows/partcraft/relations-dimensions.txt) explain the sketcher properly.
+- Change a part through its history (see workflows/partcraft/edit-history.txt) shows how to edit what you built.
+- Round, bevel and hollow (see workflows/partcraft/fillet-chamfer-shell.txt) and Make a drawing (see workflows/partcraft/drawing-pdf.txt) finish the part. What is not built yet (see manual/partcraft/not-built-yet.txt) lists what this version does not do, such as sweeps and lofts.
+- Coming from another parametric modeler (see manual/partcraft/coming-from.txt) lists the habits that work differently here.
+- Keys and mouse (see manual/partcraft/keyboard.txt) is the full list of shortcuts.
+- Using this help (see manual/basics/help.txt).

@@ -1,0 +1,36 @@
+# Page sizes and paper names
+
+App: MarkupCraft · Kind: workflow · Knowledge pack 0.15.1 (release 0.15.1) · Source: help topic page-sizes-and-paper-names
+
+Summary: See each PDF page's size in millimeters and inches and its paper name (A, B and C series, ANSI, ARCH), and group a mixed set by size to find the odd pages.
+Keywords: page size, paper size, paper name, a0, a1, a2, a3, a4, b series, c series, ansi, arch, architectural, mm, inches, custom size, by size, odd size, mixed set, check pdf, client, issue, mediabox, cropbox, rotation
+
+Before a set goes to a client, check that every sheet is the size it should be. **MarkupCraft** reads each page's size from the PDF itself and names the paper.
+
+## What you'll do
+
+Look at one sheet's size, then group the whole set by size.
+
+## Steps
+
+1. Open the PDFs (**Open**), then press Esc until nothing is selected and **Select** is on.
+2. Look at **Properties**. **Paper** says the name and the way up, for example "A4, portrait". **Size** gives millimeters and inches.
+3. Every row of the **Sheets** list has a size line under the sheet name.
+4. Choose **By size** in the **Sheets** header. The list gathers the sheets under one heading per size, the biggest group first. A size with only a few sheets is marked as an odd one out.
+5. Choose **By size** again to go back to the set's own order.
+
+Result: a page that is a different size from the rest is easy to see before you send the set.
+
+## How the name is chosen
+
+- The size comes from the page's box in the PDF with its rotation applied, so a landscape A3 is still A3.
+- The names are the A and B series (ISO 216), the C series (ISO 269), ANSI A to E and ARCH A to E.
+- A page within 2 mm of a named size takes that name. Any other page says **custom** and **Nearest named size** says which size is closest and how far off it is.
+- Inches come from the real page size, so an A4 page is 8.26 by 11.69 in.
+
+## In the files you save
+
+The summary workbook (**Markups list**, then the spreadsheet) has a **Paper size** column on the **By sheet** sheet and a **Page sizes** worksheet. The PDF report has a "Page sizes" line with the count of each size.
+
+> Note:
+> The ANSI and ARCH inch values were typed from the published tables and have not been compared with the printed standards. Treat a "custom" page that is close to one of them as a matter for your own check.

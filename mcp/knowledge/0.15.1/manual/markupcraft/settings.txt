@@ -1,0 +1,41 @@
+# MarkupCraft settings
+
+App: MarkupCraft · Kind: manual · Knowledge pack 0.15.1 (release 0.15.1) · Source: help topic settings
+
+Summary: Change your name, the color and line weight of new markups, where paste puts copies, and the units for lengths and the sheet position.
+Keywords: settings, preferences, options, name, author, color, colour, default color, line weight, line width, thick, thin, paste, paste at pointer, offset, units, metric, millimeters, inches, feet, reset, search settings, find a setting
+
+Open **Settings** with the gear in the bar at the top, or press Ctrl+, (Cmd+, on a Mac). The first tab, **MarkupCraft**, holds the settings that belong to this app; **General** holds the ones every CadCraft app shares (theme, toolbar, panels). MarkupCraft's settings exist only in the app: you change them here, and this browser remembers them (see What stays in this browser (see manual/markupcraft/browser-storage.txt)). A change takes effect at once; there is nothing to save.
+
+## Your name
+
+**Name on markups** is the name every new markup and reply carries, and that saved PDFs show as the comment's author. It is the same name as the button at the right end of the status bar; change it in either place. Markups already drawn keep the name they were made with. See Set your author name (see workflows/markupcraft/set-your-name.txt).
+
+## New markups
+
+- ****Markup color**** is the color new pens, lines, arrows, rectangles, ellipses, polylines, polygons, clouds, callouts and text start with (red at the start). Highlighters, notes, stamps, lengths, areas and counts keep their own colors, because their colors say what they are.
+- ****Thin lines**, **Normal**, **Heavy lines**** make the lines of those same markups half as wide, as they are, or half again as wide.
+
+A color or line width you choose for one tool in **Properties** (with that tool on and nothing selected) wins over these. Tools from the tool chest (see workflows/markupcraft/tool-chest.txt) keep their own style. Markups already drawn do not change: select them and change them in **Properties**.
+
+## Paste
+
+Where Ctrl+V (Cmd+V on a Mac) puts what you copied:
+
+- ****At the pointer**** (the start): with the pointer on the sheet, the copy lands centered where it points. With the pointer elsewhere, it lands beside the original.
+- ****Beside the copy****: always a little down and to the right of the original, a step further with each paste.
+
+The **Paste** button and Ctrl+Shift+V (Cmd+Shift+V on a Mac) (**Paste in place**) work the same with either choice. See Copy, paste and duplicate (see workflows/markupcraft/select-and-edit.txt).
+
+## Measurements
+
+- ****Show lengths in**** is the unit the sheet scale dialog offers first when you calibrate from two points: feet and inches, decimal feet, inches, meters or millimeters. Sheets you already calibrated keep their unit. See Calibrate a sheet and measure (see workflows/markupcraft/calibrate-and-measure.txt).
+- ****Position on the sheet**** chooses inches or millimeters for the pointer position at the bottom left of the screen. It is a position on the paper, not a real-world distance.
+
+## Reset
+
+**Reset MarkupCraft settings** at the bottom of the dialog puts these settings, and the panel and toolbar settings on **General**, back to how they start. It keeps your name, since that says who you are rather than how you like to work, and it keeps the colors you picked in each tool's own panel.
+
+## Search the settings
+
+Type in the **Search settings** box at the top of **Settings** (or press Ctrl+F while Settings is open) to find a setting without knowing which tab or section it is in. The search looks at the setting's name, its help text and the name of the section it sits in, on both tabs. Each word you type narrows the list; a section whose own name matches shows everything in it. While you search, the list of sections steps aside and every match is shown one after the other, with folded parts that hold a match opened. If nothing matches, Settings says "No settings match". Press Esc to clear the box (press it again to close Settings), or pick a tab to go back to the normal view.

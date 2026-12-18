@@ -1,0 +1,13 @@
+# Export a part or an assembly as USD
+
+App: PartCraft · Kind: workflow · Knowledge pack 0.15.1 (release 0.15.1) · Source: help topic usd
+
+Summary: Write the part, or the whole assembly with each part once and every copy placed, as a USD package.
+Keywords: usd, usdz, openusd, export, assembly, package, rendering, scene
+
+Choose **Export** › **USD package (.usdz)**.
+
+- In a part, the file holds the part's solid with its material, volume and mass.
+- In an assembly, each part is written once and every copy is placed where the assembly puts it, so the file stays small however many copies there are.
+
+PartCraft works in millimeters with Y up; the USD file is in meters with Z up, as most 3D programs expect.

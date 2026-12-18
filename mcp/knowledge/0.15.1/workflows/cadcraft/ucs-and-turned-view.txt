@@ -1,0 +1,88 @@
+# Turn the view and use your own coordinates (UCS)
+
+App: CadCraft · Kind: workflow · Knowledge pack 0.15.1 (release 0.15.1) · Source: help topic ucs-and-turned-view
+
+Summary: Turn the view 90° or to any angle without moving anything in the drawing, and set a user coordinate system (UCS) so points, ortho, polar tracking, the grid and new text follow a building's own axes.
+Keywords: ucs, user coordinate system, plan, turn view, rotate view, view twist, ucs z, ucs 3point, ucs object, ucs world, named ucs, ucsfollow, turnleft, turnright, turnworld, angled building, rotated grid, ucs face, ucs on a face, sloped face, 3d solid
+
+## What you will learn
+
+How to look at a drawing turned, so a building drawn at an angle reads square on screen, and how to type points along its own axes. Nothing in the drawing moves while you do this: objects keep their coordinates, a turn is not an edit, and the drawing is not marked as changed.
+
+## Turn the view a quarter
+
+1. Click **View** › **More** › **Turn view 90° left** or **Turn view 90° right**.
+
+The drawing turns on screen about the middle of the drawing area. Do it again to keep turning.
+
+2. Click **View** › **More** › **Back to world** to level it again.
+
+The commands behind them are `TURNLEFT`, `TURNRIGHT` and `TURNWORLD`. To give one a key, add a line such as `TL=TURNLEFT` to your aliases with `ALIASEDIT`.
+
+## Line up with an angled building
+
+1. Type `UCS` and press Enter, then `OB` and Enter.
+2. Click a wall line near the end that should be the origin.
+
+The UCS now starts at that end with its X axis along the wall, and the view turns so the wall is level on screen. The axis icon in the lower-left corner shows where the UCS axes point.
+
+3. Draw as usual. With the UCS set:
+   - `x,y` and `@dx,dy` are measured along the UCS axes; `d<a` measures the angle from the UCS X axis.
+   - **Ortho**, polar tracking and the grid follow the UCS axes, and so does the crosshair.
+   - New text and new paragraphs run along the UCS X axis; `DIMLINEAR`'s horizontal and vertical follow it too.
+   - The coordinates in the status bar and from `ID` are UCS coordinates.
+4. To type a world point while a UCS is set, put `*` in front: `*0,0` or `@*100,0`.
+5. Type `UCS`, Enter, then Enter again to go back to the world.
+
+## Other ways to set a UCS
+
+At the `UCS` prompt:
+
+| You type | What it does |
+|---|---|
+| a point | A new origin; then click a point on the new X axis, or press Enter to keep the angle |
+| `Z` | Turn the UCS about its origin by an angle you type (degrees, counter-clockwise) or pick |
+| `3` (3point) | An origin, a point along the positive X axis, and a point on the positive-Y side |
+| `OB` (OBject) | From a line, arc, circle, polyline segment, text, block reference, point or construction line |
+| `F` (Face) | On the **3D** tab: on a flat face of a solid |
+| `P` (Previous) | The UCS before this one (the last ten are kept while the drawing is open) |
+| `W` (World) | Back to the world |
+| `NA` (NAmed) | `S` saves the current UCS under a name, `R` restores one, `D` deletes one, `?` lists them |
+
+Every change turns the view so the new UCS X axis is level. `PLAN` turns the view without changing the UCS: Enter for the current UCS, `U` for a saved one, `W` for the world.
+
+## On a face of a solid
+
+On the **3D** tab you can put the UCS on a flat face of a solid, a sloped one too.
+
+1. Type `UCS` and press Enter, then `F` and Enter.
+2. Move over the solid: the flat face under the pointer is outlined. Click it near the corner that should be 0,0.
+3. A grid and the axis lines show on the face: X red, Y green, Z blue, pointing out of the solid. At the prompt:
+   - `N` (Next) moves to a flat face beside the one you clicked.
+   - `X` (Xflip) or `Y` (Yflip) turns the system half way round about its X or Y axis.
+   - Enter accepts. Esc leaves the UCS as it was.
+
+The corner is the one nearest your click, and X runs along the side that keeps positive X and Y on the face. `UCS` with `Z` turns it about the face's own Z, `P` goes back, `W` returns to the world, and `NA` saves and restores it by name. DWG and DXF files keep it.
+
+> Note:
+> Curved surfaces cannot be picked, and neither can solids inside blocks or faces the 3D tab does not draw.
+
+### Drawing on the face
+
+While the **3D** tab is open and a face system is current, what you draw lies on the face. Typed points are the face's own: with the system on the corner of the top of a box, `CIRCLE` with the center `20,20` and radius `10` puts the circle on the top, 20 in from that corner. Clicks land on the face's plane under the pointer, or on a corner, middle or edge of a solid, laid onto that plane. On a sloped face a polyline drawn by clicks lies on the slope: orbit to see it.
+
+- **Lines, circles, arcs, polylines, rectangles, polygons, points and text** lie on the face. Any other object (a dimension, a hatch, a block reference, an ellipse) is put on the face's shadow on the ground, and a message says so.
+- On a level face (up or down) an object keeps its place in the plan and its height. On a sloped face a circle, arc, polyline or text keeps its plane, as a DXF or DWG records it with the extrusion direction and the elevation, and a line or point keeps its three coordinates.
+- The **Model** tab shows the shadow of it on the plan: a circle on a slope is an ellipse there. Moving, turning or scaling such an object on a 2D tab turns it into that shadow. Edit it on the 3D tab with the face system current.
+- With the 3D tab closed, a face system is again only its shadow on the plan, and objects you draw go to the ground.
+- DXF and DWG files keep the plane of each object and read it back, and read it from other programs' files too (a circle in a sloped plane used to be flattened).
+
+## Good to know
+
+- Each pane of a split screen keeps its own turn. The UCS belongs to the drawing.
+- Sheets work in paper coordinates; set a UCS on the **Model** tab, or inside a viewport.
+- Selection windows dragged in a turned view select what lies inside them on screen.
+- LISP routines get points in the UCS from `getpoint`, can read `UCSORG`, `UCSXDIR`, `UCSYDIR` and `VIEWTWIST`, and `trans` converts between the world, the UCS and the display.
+
+> Note:
+> A DWG or DXF file keeps the current UCS, the saved ones and the view's turn.
