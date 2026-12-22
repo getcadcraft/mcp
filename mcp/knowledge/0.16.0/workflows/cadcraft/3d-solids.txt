@@ -1,0 +1,123 @@
+# Model in 3D
+
+App: CadCraft · Kind: workflow · Knowledge pack 0.16.0 (release 0.16) · Source: help topic 3d-solids
+
+Summary: See the drawing in 3D on the 3D tab and make simple solids from it: extrude (with a taper or along a path), revolve, push and pull faces, boxes, cylinders and wedges, join, subtract and intersect them, then move, copy, rotate and erase them, and place flat 2D views of them on a sheet.
+Keywords: 3d, three d, solid, solids, 3dsolid, region, body, acis, sat, sab, solids from other programs, open 3d drawing, extrude, ext, revolve, rev, sweep, taper, path, presspull, press pull, push pull, box, cylinder, cyl, wedge, 3dorbit, orbit, view, vscurrent, visual style, shaded, hidden line, wireframe, x-ray, xray, iso, perspective, parallel, glb, gltf, obj, stl, export3d, stlout, objout, glbout, 3dface, view cube, union, uni, subtract, su, intersect, in, boolean, combine, join solids, viewbase, flatshot, flat view, 2d view, drawing view, front view, top view, side view, hidden lines
+
+## What you will make
+
+A 1000 × 600 room footprint extruded into a block 400 high, a face pulled up, and a cylinder beside it — then the model saved with the drawing and exported for a 3D viewer or a printer.
+
+The **3D** tab sits beside **Model** under the drawing. It shows the model-space drawing lying on the ground in its layer colors (layers that are off or frozen stay hidden) and the solids you make. The first time it opens, the 3D view loads; after that it switches at once.
+
+## Extrude a shape
+
+1. On the **Model** tab, type `REC` and press Enter. Type `0,0`, Enter, `@1000,600`, Enter.
+2. Click the **3D** tab. The toolbar shows the **3D** group in place of the drawing groups.
+3. Click **Extrude** (or type `EXTRUDE`, `EXT`). Click inside the rectangle, then press Enter.
+4. Type `400` and press Enter. The history says "Extruded 1 solid, 400 high" with its volume.
+
+Closed polylines (arcs included), rectangles, polygons, circles and ellipses extrude; lines and open polylines do not, and the history says why. You can also select the shapes on the **Model** tab first and type `EXTRUDE` there. Instead of typing the height you can click it: the outline follows the cursor up and down. A negative height goes down. Type `D` at the height prompt to delete the 2D shapes after extruding (`D` again keeps them).
+
+At the height prompt, `T` (Taper angle) asks for an angle in degrees: the sides lean in by it, so the top is smaller (a negative angle makes it larger); an angle too steep for the shape is refused. `P` (Path) sweeps the shapes along a path instead (see below).
+
+## Revolve and sweep
+
+- `REVOLVE` (`REV`, or **More** › **Revolve about an axis**): select closed shapes, press Enter, then click the two ends of the axis (or type `X` or `Y` for the drawing's axis through 0,0), then type an angle or press Enter for all the way round. The shape turns about the axis and stands up out of the ground: draw half a vase's outline beside a line, revolve it about the line. The shape may touch the axis but not cross it. A full turn has 48 steps.
+- `SWEEP` (or **More** › **Sweep along a path**, or `P` at EXTRUDE's height prompt): select closed shapes (the profile), press Enter, then click the path: a line, polyline, arc, circle or ellipse. The profile stands up across the path, its middle on it, and runs along it; corners are mitered, and a closed path makes a ring. A small rectangle swept along a room's outline makes a skirting; a circle along a polyline makes a pipe.
+
+## Push and pull a face
+
+1. Click **Press/pull** (or type `PRESSPULL`).
+2. Click the top face of the block.
+3. Type `100` and press Enter, or move the cursor and click. The block is 500 high.
+
+## Boxes, cylinders and wedges
+
+- `BOX`: click or type two corners, then a height.
+- `CYLINDER` (`CYL`): the center, the radius, then a height. Cylinders and extruded circles have 48 sides, shaded smooth.
+- `WEDGE` (`WE`): two corners and a height. It is full height at the first corner and slopes to nothing at the other.
+
+On the 3D tab a click lands on the face or edge under the cursor, else on the ground, so a box can stand on another solid.
+
+To put the coordinate system on a face of a solid, type `UCS` and then `F`: On a face of a solid (see workflows/cadcraft/ucs-and-turned-view.txt). With it current, lines, circles, arcs, polylines and text you draw on the 3D tab lie on that face.
+
+## Move, copy, rotate and erase solids
+
+On the 3D tab, a click selects a solid; drag left to right for a window, right to left for a crossing. Then:
+
+- `MOVE`: click a base point and where it goes, or type `<100,0,0>` (or `@100,0`) for a distance along X, Y and Z.
+- `COPY`: the same, leaving the original.
+- `ROTATE`: type an angle (it turns about the middle of the selection, around Z), or click the center, a start point and the angle.
+- `ERASE` or Delete.
+
+## Join, subtract and intersect solids
+
+Open **More** in the 3D toolbar, or type the command:
+
+- `UNION` (`UNI`): select the solids, press Enter: they become one solid.
+- `SUBTRACT` (`SU`): select the solids to keep and press Enter, then the ones to take away and press Enter. A hole through a block: draw a cylinder through it, then subtract the cylinder.
+- `INTERSECT` (`IN`): select the solids, press Enter: only what they all have in common is left.
+
+The history says the volume of the result. Each is one undo step. The first one you run loads the 3D boolean engine (about 0.5 MB; included in **Save for offline**). Only closed solids can be combined: a solid with open edges (from another program's loose 3D faces) is refused with that reason. The result is one solid; curved faces stay made of flat facets, as the cylinder was.
+
+Double-click a solid to edit its faces and edges on their own; Esc closes it again. Every 3D change is one undo step in the same history as the drawing: Ctrl+Z (Cmd+Z on a Mac) undoes the last thing you did on either tab.
+
+## Flat views on a sheet
+
+1. Open a sheet tab (or stay on **Model**), then type `VIEWBASE` (or `FLATSHOT`).
+2. Choose the view: Enter for the front, or `T` (top), `R` (right), `L` (left), `BA` (back), `BO` (bottom), `I` (isometric).
+3. Enter shows hidden lines, dashed; `H` leaves them out.
+4. Enter takes the scale CadCraft suggests: on a sheet, the largest standard scale (such as 1:20) at which the view fits in under half the paper. Or type one: `1:50`, `2:1`.
+5. Click, or type, where the view's center goes.
+
+The view is one block reference, `VIEW-FRONT-1` and so on: visible edges on layer VIEW-VISIBLE (0.5 mm), hidden ones on VIEW-HIDDEN (dashed, 0.25 mm). Move it, dimension it and plot it like any other drawing. It is a picture of the solids when you made it: after changing them, erase the view and run `VIEWBASE` again. For more views, run it once per view.
+
+## Look around
+
+Drag with the wheel to orbit, Shift + wheel drag or the right button to pan, and turn the wheel to zoom at the cursor. On a trackpad, two fingers orbit and a pinch zooms. A right click without dragging is Enter, as on the other tabs. `3DORBIT` lets the left button orbit until you press Enter or Esc.
+
+- **Views** (or `VIEW`): Iso, Top, Bottom, Front, Back, Left, Right, Perspective or Parallel, and Zoom to everything.
+- **Style** (or `VSCURRENT`, `VS`): Shaded, Shaded with edges, Hidden line, Wireframe, X-ray or Conceptual (faces go from a cool blue where they turn away from the light to a warm tone where they face it, with dark edges, each solid keeping a tint of its colour, so the form reads where plain shading goes dark).
+
+Points you click snap to the solids (corners, edges, faces) and to the 2D drawing on the ground: the ends and middles of its lines and arcs, and points along them. The 2D lines are never selected on the 3D tab. When a command asks for 2D objects (EXTRUDE, REVOLVE, SWEEP), a click picks one, a drag left to right takes what is wholly inside the window, and a drag right to left takes what it crosses, as on the **Model** tab.
+
+A view cube sits at the top right of the 3D tab: click a face, edge or corner to look from there, drag it to orbit, and the house button goes back to the iso view. That is **Automatic**, the start of **Corner indicator** in CadCraft settings (see manual/cadcraft/settings.txt). Set to **View cube**, the **Model** tab shows a cube too, looking from the top; clicking any other side opens the 3D tab looking from there. Set to **Axis icon**, both tabs show the axis marker instead.
+
+## Solids from other programs
+
+A drawing from another program can hold 3D solids, regions and bodies (3DSOLID, REGION, BODY: the other program keeps their shape as ACIS data). CadCraft shows the ones in model space, and the ones inside blocks placed there, on the 3D tab, in their layer's color and with their own edges, the first time you open the tab; the command line then says how many were drawn.
+
+- They show as they are: you cannot select, move or change them. Layers that are off or frozen hide them.
+- A solid inside a block is drawn once for every reference to the block in model space, nested blocks included, turned, scaled, mirrored and raised as the reference is. On layer 0 it takes the reference's layer, and with color ByBlock the reference's color. Turning off a reference's layer hides what is in it. Move or erase the reference on the **Model** tab and its solid follows; to change a solid's shape, edit it in the program that made it.
+- A clipped reference (XCLIP) is not clipped on the 3D tab. A very heavily repeated block stops at a limit (200,000 faces or 5 million triangles of copies), and the command line says how many copies are left out.
+- Saving as DWG writes each one back unchanged, in any DWG version, so the other program gets them again. DXF files do not keep them: CadCraft writes them into DWG only, and says so when you save as DXF.
+- Drawn: flat faces, and faces on cylinders, cones, spheres, tori and simple spline surfaces, with straight, round and spline edges. A face on any other kind of surface, or one CadCraft cannot lay out, is not guessed at: it is left out and listed, for example "Not drawn yet (3D solids): 2 faces on spline-surface (sweepsur), a surface not drawn yet."
+
+Curved faces are drawn as small flat pieces, so a curved solid can look a little faceted up close; you choose how fine below.
+
+### How finely curved faces are drawn
+
+Curved faces are drawn as small flat pieces. The choice is **Curved faces of solids from other programs** in CadCraft settings (see manual/cadcraft/settings.txt): **Coarse** (15° between pieces, fewer triangles, a lighter drawing), **Normal** (7.5°, as before), **Fine** (3.75°, rounder, heavier) or **Custom**, where you set three limits and the finest one wins on each face:
+
+- the angle between neighboring pieces, in degrees;
+- the distance from the true face, in the file's units (0 means no limit): a small round gets few pieces under this limit and many under the angle limit;
+- the longest edge of a piece, in the file's units (0 means no limit).
+
+Flat faces never change. Neighboring faces always meet without gaps, at every setting.
+
+When a drawing with such solids opens, the open options ask the same question and say about how many triangles the choice comes to. On the 3D tab, **Draw solids again** changes it without reopening and shows the triangles before and after. The plan lines, hidden-line views on a sheet and the STL, OBJ and GLB you export from the 3D group use the same choice (the solids from other programs are in those files too). If a very fine choice would pass 2 million triangles for one solid, CadCraft says "Limit reached", names the setting it used instead and leaves no face out.
+
+The choice is kept in this app's settings, not in the drawing; a finer choice makes a heavier drawing that is slower to open, draw and export. It is not offered for STEP or other 3D formats, and not per solid.
+
+## Save and export
+
+To see the solids on a plotted sheet, give a sheet viewport a 3D view: see Show the 3D solids in a viewport (see workflows/cadcraft/sheets-and-viewports.txt). The viewport can take the direction the **3D** tab looks in with **Use the 3D tab's view**, and shows flat objects at their height as lines.
+
+Saving keeps the 3D model, in DWG and in DXF. Every face goes in as a 3D face on the layer `CC-3D`, so other programs show the solids, and CadCraft keeps its own exact copy in the file, which it reads back when you open the drawing again, with the 3D view as it was (camera, projection and visual style). 3D faces made by other programs come in on the 3D tab as loose faces, kept together as one group. A 3D face inside a block comes in once for each reference to that block in the model, placed and turned as the reference is; in the block itself, and on a sheet, a 3D face is drawn flat, as its outline.
+
+**Export** in the 3D group downloads the solids alone: GLB for viewers and the web (`GLBOUT`), OBJ (`OBJOUT`) or STL for 3D printing, in millimeters (`STLOUT`). `EXPORT3D` asks which.
+
+> Note:
+> The 3D model is real size. A drawing without units counts as millimeters, so `1000` is one meter. If you change the drawing's units later (Properties, with nothing selected), the solids are scaled with them so they stay on the drawing, and the history says so. One Ctrl+Z (Cmd+Z on a Mac) undoes the change of units and the scaling together.

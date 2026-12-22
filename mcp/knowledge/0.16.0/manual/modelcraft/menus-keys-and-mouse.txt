@@ -1,0 +1,47 @@
+# Menus, keys and mouse
+
+App: ModelCraft · Kind: manual · Knowledge pack 0.16.0 (release 0.16) · Source: help topic menus-keys-and-mouse
+
+Summary: Pick a menu style that matches the modeler you already know, give any command your own key, move commands between menus, and set what the wheel and the middle and right mouse buttons do.
+Keywords: menu style, menus, menu bar, toolbar, keyboard shortcuts, hotkeys, keys, key style, keymap, customize, remap, rebind, mouse, wheel, invert, zoom direction, middle button, right button, orbit, pan, export, import, switching, familiar, push-pull, modeler
+
+ModelCraft's tools are the same whichever way you reach them. A **menu style** decides where they sit on screen, what they are called there and which keys run them. Choose one in **Settings** (Ctrl+, (Cmd+, on a Mac)) › **ModelCraft** › **Menus, keys and mouse**; the change is immediate, and this browser remembers it.
+
+## The styles
+
+| Style | What you get |
+|---|---|
+| **ModelCraft** | ModelCraft's own toolbar (File, Edit, Camera, the Workspace list, then Draw, Modify and Organize) and its single-letter keys: L line, R rectangle, P push/pull, M move, Q rotate, S scale, E eraser, O orbit. The start. |
+| **Push-pull** | A menu bar (File, Edit, View, Camera, Draw, Tools, Window) over a row of the main tools, with the same single-letter keys. |
+| **Modeler** | A header menu bar (File, Edit, View, Select, Add, Object, Mesh) and the keys of mesh modelers: W select, G grab, R rotate and S scale the selection at once (X, Y or Z locks an axis while it moves), E push/pull, B rectangle, X delete, A select all, Alt+A none, Shift+D duplicate, Ctrl+G (Cmd+G on a Mac) group, H hide. The middle button orbits; Shift and the middle button pan, Ctrl (Cmd on a Mac) and the middle button zoom; the right button cancels what a tool is doing. |
+| **Beginner** | A ribbon whose **Make** tab is a few big buttons: shapes to drop, holes, move, turn and size, align, **Group** (holes cut into the shapes) and the check for 3D printing; every other tool on the **More tools** tab. The right button orbits, the middle button pans. See The Beginner style (see manual/modelcraft/beginner.txt). |
+
+The key style you may know from **Keys** at the bottom right of the view and from **Edit** › **More** is the same choice: picking the modeler keys there picks the **Modeler** style, and picking the push-pull keys leaves it for the **ModelCraft** style. If you had chosen the modeler keys in an older version, ModelCraft opens in the **Modeler** style once, by itself.
+
+> Tip:
+> A key that belongs to the push-pull keys but that your style gives another command does nothing, and the status line says where its command went ("In Modeler, Push/pull is E"). Delete, Esc, Enter, Tab, Space and the arrows always keep their meaning, numbers go to the value box (in the **Modeler** style, **Views on the number row** in Settings gives 1, 3, 5, 7 and the period key to the views instead, but never while a tool is busy or a value is being typed, and a digit you bound yourself keeps your command), and while a tool is moving something its own keys win.
+
+## Make it your own
+
+1. Pick the style closest to what you want, then click **Customize…**.
+2. On **Keys and menus**, find a command (the search box helps). **Add a key** and press the key. Click a key to take it off.
+3. With a menu bar, **Where it sits** moves the command to another menu, or to **Keys only**.
+4. On **Mouse**, set the wheel and what the buttons do in the 3D view.
+5. Give it a name and click **Save**.
+
+Saving a built-in style makes your own copy ("My Modeler"); the built-in one never changes. Your copy reads keys the way the style it started from does: one made from **Modeler** keeps the grab, rotate and scale keys working at once.
+
+## Mouse
+
+- **Mouse wheel**: **Scroll up zooms in** (the start) or **Scroll up zooms out**, and how fast. A trackpad pinch always zooms the way your fingers move.
+- **Drag in the 3D view**: **Each view's own** keeps ModelCraft's buttons (the middle button orbits, the right button or Shift and the middle button pan). Or set the middle and right buttons to orbit, pan, zoom or nothing; Shift with the button swaps orbit and pan. The left button always belongs to the tool in use.
+- **Trackpads**: **Settings** › **ModelCraft** › **Scrolling** still decides whether two fingers orbit (trackpad) or zoom (mouse). See Orbit, pan and zoom (see workflows/modelcraft/orbit-pan-zoom.txt).
+
+## Take it with you
+
+**Export** saves the style in use as a small `.ccinput.json` file; **Import…** adds one, from another computer or from a colleague. An imported file can only point at ModelCraft's own commands: anything else in it is left out and counted in the status line. **Delete this style** removes one of your own.
+
+> Note:
+> These settings stay in this browser. **Use this style in every app** under the style cards makes every app open in its matching style: **Push-pull** goes with the other apps' menu-bar styles. **Modeler** has no counterpart in the other apps, so it stays a ModelCraft choice.
+
+Related: Keys and mouse actions (see manual/modelcraft/keyboard.txt) · ModelCraft settings (see manual/modelcraft/settings.txt) · Coming from other modelers (see manual/modelcraft/coming-from.txt)

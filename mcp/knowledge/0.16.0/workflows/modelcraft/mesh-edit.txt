@@ -1,0 +1,138 @@
+# Edit a mesh in the Mesh workspace
+
+App: ModelCraft · Kind: workflow · Knowledge pack 0.16.0 (release 0.16) · Source: help topic mesh-edit
+
+Summary: Select a mesh's vertices, edges and faces, move them, and extrude, inset, bevel, cut, merge, fill and bridge them, with either key style.
+Keywords: mesh, edit mode, mesh workspace, vertex, vertices, edge, edges, face, faces, extrude, inset, bevel, loop cut, knife, bisect, spin, merge, dissolve, fill, grid fill, bridge, subdivide, slide, proportional editing, falloff, workspace
+
+The **Mesh** workspace edits a mesh (see workflows/modelcraft/meshes.txt) point by point: its vertices, edges and faces. Push/pull geometry stays in the **Model** workspace.
+
+## Open it
+
+- Pick **Mesh** in the **Workspace** list in the toolbar, after File, Edit and Camera. The selected mesh opens for editing; a selected group or component is turned into a mesh first (one undo step).
+- Or double-click a mesh, or, with the modeler keys, select it and press Tab.
+- With nothing selected, the panel offers meshes to add: plane, grid, cube, circle, cylinder, cone, sphere, ico sphere and torus. A new one goes where the view is looking and opens for editing.
+
+**Back to Model** (or the list, Tab with the modeler keys, Esc with nothing selected with the push/pull keys) goes back to Model with the mesh selected. While the Mesh workspace is open, the rest of the model is faded and Model's drawing tools are put away.
+
+## Select
+
+| Do | To |
+|---|---|
+| 1 2 3 | Select vertices, edges or faces |
+| Click | Select one; Shift+click adds or removes |
+| Drag a box | Select what is inside and seen; Shift adds, Ctrl removes |
+| Alt+click an edge, or double-click it | Its edge loop (a face loop in face mode; the whole border on an open edge) |
+| Ctrl+Alt+click an edge | Its edge ring |
+| Triple-click | Everything joined to it |
+
+The **Select** group also has **All**, **Linked**, **Loop**, **Ring**, **More** and **Less**.
+
+## Paint select
+
+To pick an irregular patch, choose **Paint select** in the **Select** group, or press C. A circle follows the pointer. It takes what the mode selects: points, edges or faces.
+
+- **Drag** over the mesh to select what is under the circle; Ctrl+drag takes it away again. A fast drag leaves no gaps.
+- **The wheel**, or [ and ], makes the circle smaller or larger (the panel also has its size in pixels).
+- **Ctrl+Z** undoes the last stroke only, and each stroke is one step. Esc ends Paint select (with the Blender-style mouse buttons a right click does too).
+- **Only what faces the view** (on by default, in the panel under **Paint select**) skips points, edges and faces turned away from you or hidden behind nearer faces. Turn it off and the circle takes everything under it, the back of the mesh too: orbit to see. With X-ray on, nothing is skipped.
+
+A face is taken when its centre is under the circle, an edge when its middle is, a point when it is.
+
+## Lasso select
+
+To pick what lies inside a shape you draw, choose **Lasso select** in the **Select** group, or press W. Press and drag round what you want; when you let go the loop closes itself and the points, edges or faces of the current mode that lie inside it are selected (a face when its centre is inside, an edge when its middle is, a point when it is).
+
+- **Polygon**: tick **Lasso: click corners (Polygon)** in the panel, or press P while Lasso select is on, to click the corners of an outline instead of dragging. Each click adds a corner and a line follows the pointer. A double click, Enter or a click near the first corner closes the outline. Backspace removes the last corner. Good for outlines along straight edges. A crossing outline counts by the even-odd rule.
+- Hold Alt to use the other form for as long as it is held: in Freehand, corners; in Polygon, a freehand drag.
+- Plain replaces the selection, Shift adds to it and Ctrl takes away.
+- Esc while drawing drops the loop and changes nothing. Esc again, or a right click, ends Lasso select.
+- It uses the same **Only what faces the view** option as Paint select: on, the far side and what is hidden are skipped; off, the loop takes the back of the mesh too.
+- The loop is drawn on top of the view and leaves no mark. Orbit with the usual mouse button as always. Dragging from empty space with no tool still draws a box.
+- Ctrl+Z undoes the last lasso only.
+
+## Selection sets
+
+A selection set keeps a patch under a name, to come back to. Select some points, edges or faces, type a name in **Selection sets** in the panel and choose **New from selection**. A set holds one kind of element.
+
+- **Take set** (in the **Select** group and in this panel) works from the selection: it selects, whole, every set of the current mode that holds any selected element. If none does, the status line says the selection is in no set.
+- **Select** replaces the selection with the set (and switches to its kind); **Add to selection** and **Take from selection** add its elements to the selection or take them out.
+- **Assign** replaces the set by what is selected now; **Rename** uses the name in the field; **Delete** removes the set. Each is one undo step.
+- Names keep letters a to z, digits and - _ . : (capitals become small letters, spaces become -; up to 48 characters).
+
+Sets are saved in the ModelCraft file with the mesh. They follow their elements through edits that keep them: moving, scaling, bending. After an **Extrude** the set holds the pulled-out faces and the side faces made along them. A set whose elements are all gone, for example after **Remesh**, or after the faces are deleted, is dropped, and the panel says so. A set cannot be made for you by material or angle yet: see Not built yet (see manual/modelcraft/not-built-yet.txt).
+
+## Move, rotate, scale
+
+**Move**, **Rotate** and **Scale** start from the pointer: move it, then click or press Enter to put the selection down, or Esc to cancel. X, Y or Z (or the arrow keys) lock an axis. Type a distance, an angle or a factor for an exact one — calculations (see manual/modelcraft/value-box.txt) work too.
+
+**Proportional editing** (**Proportional**, or the panel): vertices near the selection follow a move, less the further they are, up to the reach you set, with the falloff you choose. Turn on **Only along the mesh** to measure along edges rather than straight.
+
+**Slide** moves a selected edge loop along the edges beside it.
+
+## Change the shape
+
+| Tool | Does |
+|---|---|
+| **Extrude** | Pulls the selected faces out along their normal, with new side faces (or makes faces from open border edges). Type the distance |
+| **Inset** | A band inside the selected faces' outline; press I again for each face on its own |
+| **Bevel** | Cuts the selected edges (or, Ctrl+Shift+B, vertices) at a width; the wheel or the plus and minus keys add segments for a rounded edge |
+| **Loop cut** | Point at an edge: new loops across the ring of four-sided faces; the wheel sets how many; click to cut |
+| **Knife** | Click points on edges or corners; Enter cuts straight across the faces between them, as you see them |
+| **Bisect** | Draw a line on screen: the selected faces (or all) are cut along it |
+| **Spin** | Turns the selected faces or open edges round the blue axis in steps (the wheel sets them); a full turn closes |
+| **Subdivide** | Cuts the selected edges in two; whole faces become a grid |
+| **Merge** | The selected vertices become one, at their center |
+| **Dissolve** | Takes the selection out but keeps the surface: faces join |
+| **Fill** | A face across a selected open border (or between two open edges) |
+| **Grid fill** | Fills an open border with an even number of edges with a grid of quads |
+| **Bridge** | Joins two selected open edge loops with faces |
+| **Crease** | How sharp the selected edges stay when the mesh is smoothed by a Subdivision surface: move away from the center, use the wheel (steps of 0.1) or type 0 to 1. The panel shows the selected edges' crease and takes a typed value too. Creased edges are drawn in magenta |
+| **Flip**, **Smooth**, **Delete** | Turn faces over; smooth vertices toward their neighbors; delete by the select mode |
+| **Separate** | Separate selection: the selected faces leave this mesh and become a mesh object of their own, in the same place, with their paint, UVs and modifiers. The rest stays. At least one face must stay behind. Faces taken from a hole become a hole too. See Meshes (see workflows/modelcraft/meshes.txt) |
+
+Each is one undo step. Texture coordinates, colors and weights follow onto the new faces and vertices.
+
+## Remesh
+
+**Remesh** makes the whole mesh again as even triangles of one size, asked for when you press it (smaller is finer and slower). It closes holes, joins pieces that overlap, and evens out a mesh that sculpting has stretched. Sharp edges come out very slightly rounded. UVs, paint and creases start again. One undo step.
+
+## Quad remesh
+
+**Quad remesh…** makes the whole mesh again as mostly four-sided faces of even size, in rows that follow the shape, lying on the old surface. Use it to turn a sculpt, a scan or a mesh of triangles into a clean mesh you can go on to edit or smooth. In the Mesh workspace, with a mesh open, press it and fill in:
+
+- **Faces:** about how many faces to make (20 to 200,000). The result is close to the number you type, usually within a few percent and always asked to be within ten; the status line tells how many were made, how many of them are four-sided, and what was lost. It starts at the nearest of 500, 1,000, 2,000, 5,000 and 10,000 to a quarter of the triangles there are.
+- **Follow sharp and creased edges:** rows run along the edges you marked sharp or creased and new points land on them. It is off, with the reason shown, when the mesh has none. Hard edges can still come out very slightly short of exact at a corner.
+- **Follow the selected edges:** rows run along the edges selected before you pressed the command (they are read first). Off, with the reason, when none are selected.
+- **Guide curve:** none, or a curve of the model; rows run along it and across it.
+
+Some faces come out three-sided where the rows have to turn (the poles of a ball, where guides cross), and a few five-sided points are normal there; they are not removed. A mesh with holes, pieces that overlap or faces that pass through each other: use **Remesh** first, which closes and joins it, then Quad remesh. Pieces are not joined by it, and a piece smaller than about four faces across may be left out (the status line says so). UVs, paint, creases and selection sets are not kept and start again. The result replaces the mesh in one undo step; to keep the old one, duplicate it first. It does not make a result with no three-sided face at all, keep symmetry, or take a density painted by hand.
+
+## Retopology
+
+To build a new, cleaner mesh over a detailed one (a sculpt, a scan) by hand, choose the detailed one under **Retopology** › **Build on** in the panel, then:
+
+- **Snap moved points onto it:** points you move, and edges you extrude, land on its surface.
+- **Put the selected points on it** moves the selected points onto it now (one undo step).
+- **Show this mesh's edges in front** draws the mesh you are building over the surface, so you can see it.
+
+To have the new faces made for you instead, use **Quad remesh…**.
+
+## Adjust the last operation
+
+After **Inset**, **Bevel**, **Loop cut**, **Subdivide**, **Smooth**, **Grid fill** or **Spin**, the panel shows its settings (width, segments, profile, cuts …). Change one and the operation is done again from where it started, still one undo step.
+
+## Keys
+
+| | Push/pull keys | Modeler keys |
+|---|---|---|
+| Move, rotate, scale | M Q S | G R S (G twice slides) |
+| Extrude, inset | P, F | E, I |
+| Delete | E or Delete | X or Delete |
+| Crease | Shift+C | Shift+E |
+| Select all, none, invert | Ctrl+A, Esc, Ctrl+I | A, Alt+A, Ctrl+I |
+| Paint select | C | C |
+| Lasso select | W | W |
+| Both | Ctrl+B bevel, Ctrl+R loop cut, K knife | the same, and F fill, M merge, Ctrl+X dissolve, L / Ctrl+L linked, Alt+N flip, O proportional, Shift+V vertex slide |
+
+See also Meshes (see workflows/modelcraft/meshes.txt), Modifiers on a mesh (see workflows/modelcraft/modifiers.txt) and Not built yet (see manual/modelcraft/not-built-yet.txt).

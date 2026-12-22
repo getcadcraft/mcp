@@ -1,0 +1,84 @@
+# Select, move and change markups
+
+App: MarkupCraft · Kind: workflow · Knowledge pack 0.16.0 (release 0.16) · Source: help topic select-and-edit
+
+Summary: Pick markups by clicking or with a window, move, resize, nudge, cut, copy, paste, paste in place, duplicate, delete and undo.
+Keywords: select, selection, select all, select none, window, crossing, move, resize, grips, handles, nudge, cut, copy, paste, paste in place, duplicate, clipboard, another tab, delete, undo, redo, edit
+
+Choose **Select** (V) first. Pressing Esc also gets you there: the first press clears the selection, the next one switches back to **Select**.
+
+## Pick markups
+
+> Only with a mouse:
+> - **One markup:** click it. A dashed box and handles appear, and **Properties** shows it.
+> - **Add or remove one:** hold Shift and click.
+> - **Fully inside a window:** drag from left to right on an empty part of the sheet. Only markups entirely inside the box are picked (solid outline).
+> - **Touching a window:** drag from right to left. Anything the box touches is picked (green, dashed outline).
+> - **Ellipse or lasso instead of a box:** the arrow beside **Select** picks what a drag draws: **Rectangle** (the box, as above), **Ellipse** (an ellipse inside the box you drag) or **Lasso** (a freehand loop). The same left-to-right and right-to-left rule applies; with the ellipse or lasso, Space while dragging switches between inside, touching and a fence (only what the line crosses). **Settings** › **Drag to select** keeps the same choice.
+> - **Everything on this sheet:** Ctrl+A (Cmd+A on a Mac), or **More** then **Select all** in the toolbar's **Edit** group.
+> - **Nothing:** click an empty spot, press Esc, or **More** then **Select none**.
+
+> Only on a touch screen:
+> - **One markup:** tap it.
+> - **Several:** drag one finger across an empty part of the sheet to draw a window. Left to right picks what is fully inside; right to left picks what it touches.
+> - Tapping with Shift held only works with a keyboard attached. Without one, use a window.
+> - One finger never pans in **Select**; use two fingers, or the **Pan** tool.
+
+Read-only comments that came with the file show a gray dashed box and no handles. They can be selected and replied to, not changed.
+
+## Move and resize
+
+- **Move:** drag a selected markup. Hold Shift to move only along multiples of 45°. Several selected markups move together.
+- **Resize:** with one markup selected, drag a handle. Square handles resize the box (hold Shift to keep its proportions); round handles move one corner point of a line, polyline, polygon, cloud or measurement (hold Shift for 45°); diamond handles move a callout's tip and bend. Pen strokes scale from their box.
+- **Nudge:** press the arrow keys to move the selection one screen pixel; hold Shift for ten. Each press is one undo step.
+
+## Change what it says or how it looks
+
+- **Text, callouts and notes:** double-click the markup, or press Enter, or choose **Edit on the sheet** in **Properties**. Type, then click outside or press Ctrl+Enter (Cmd+Enter on a Mac). Esc cancels the edit.
+- **Stamps:** pick a different stamp in **Properties** (double-click opens **Properties** for you).
+- **Style:** **Color**, **Line width**, **Fill**, **Opacity**, **Text size** and, for anything with text, **Font** with **Bold** and **Italic** under "Style" in **Properties** (Helvetica, Times or Courier; one undo step per change). With several selected, **Properties** shows the kinds you picked and changes them all at once.
+
+## Copy, paste and duplicate
+
+The toolbar's **Edit** group has **Copy** and **Paste**; its **More** menu has all of these, each with its key.
+
+| Command | Key | What it does |
+|---|---|---|
+| **Cut** | Ctrl+X (Cmd+X on a Mac) | Copies the selected markups and deletes them |
+| **Copy** | Ctrl+C (Cmd+C on a Mac) | Copies the selected markups |
+| **Paste** | Ctrl+V (Cmd+V on a Mac) | Puts a copy on the sheet you are on (where, below) |
+| **Paste in place** | Ctrl+Shift+V (Cmd+Shift+V on a Mac) | Puts the copy at exactly the spot it was copied from: on the same sheet, on top of the original; on another sheet, at the same place on the paper |
+| **Duplicate** | Ctrl+D (Cmd+D on a Mac) | Makes a copy of the selection a little down and to the right, without touching what you copied before |
+
+**Where Paste puts the copy:**
+
+- Ctrl+V (Cmd+V on a Mac) with the pointer on the sheet puts the copy centered where the pointer is. Move the pointer, press Ctrl+V (Cmd+V on a Mac) again, and you place another.
+- The **Paste** button (the pointer is on the toolbar then), or Ctrl+V (Cmd+V on a Mac) with the pointer off the sheet, puts it a little down and to the right of the original. Each paste of the same copy steps a little further, so copies never hide one another. On another sheet the first paste lands where the original was on its sheet. If that spot is out of view, the copy lands in the middle of the view.
+- To make Ctrl+V (Cmd+V on a Mac) always paste beside the original, choose **Beside the copy** under **Paste** in MarkupCraft settings (see manual/markupcraft/settings.txt).
+
+The pasted markups are selected, so you can drag them straight away. Each cut, paste or duplicate is one undo step: Ctrl+Z (Cmd+Z on a Mac) takes the whole paste away.
+
+Pasted copies are new markups: they get your name, today's date, the status Open, no punch number and an empty thread. Their kind, shape, style, text and comment come along. Read-only comments that came with the file cannot be copied or cut.
+
+**Between tabs:** what you copy is also kept in this browser, so another MarkupCraft tab in the same browser can paste it. Copying markups does not use the computer's clipboard: you cannot paste them into another program, and text you copied elsewhere does not paste as a markup.
+
+**Right-click menu:** right-click a markup (or empty paper) for **Cut**, **Copy**, **Paste here**, **Paste in place**, **Duplicate**, **Delete**, **Save selection as a stamp…**, **Flatten into the page when saved**, **Insert a picture here…** and **Select all**. Right-clicking a markup that is not selected selects it first. Dragging with the right button still pans. On a touch screen, a long press on a markup opens the same menu (on text, it starts editing the text). The menu key or Shift+F10 opens it at the selection.
+
+Page content selected with the **Content** tool copies and pastes too: see Change the page's own lines, pictures and text (see workflows/markupcraft/page-content.txt).
+
+To copy part of the page itself as a picture (a rectangle, an ellipse or a freeform shape), or as a see-through overlay for another sheet or app, see Copy an area of the page, or an overlay (see workflows/markupcraft/copy-an-area.txt).
+
+## Delete
+
+Press Delete or Backspace, choose **More** then **Delete** in the toolbar, or **Delete** in **Properties**. The status bar says how many were deleted. Read-only comments from the file are never deleted ("kept as in the file").
+
+## Undo and redo
+
+- Ctrl+Z (Cmd+Z on a Mac) undoes, Ctrl+Y (Cmd+Y on a Mac) or Ctrl+Shift+Z (Cmd+Shift+Z on a Mac) redoes. The toolbar has **Undo** and **Redo**.
+- The status bar says what was undone ("Undid move markup.").
+- Undo covers every change to markups, statuses, replies, punch items, sheet scales and sheet names, up to 500 steps.
+- History is cleared when you close the set.
+
+## Copy markups to other sheets
+
+To put the same stamp, note or cloud on several sheets, select it (or several markups) and choose **Copy to other sheets…** in **Properties**. Tick the sheets, or **All sheets**, and choose **Copy**. Each sheet gets a copy in the same place on the page, signed with your name. One Ctrl+Z (Cmd+Z on a Mac) removes them all.

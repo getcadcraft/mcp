@@ -1,0 +1,27 @@
+# Format paragraph text
+
+App: CadCraft · Kind: workflow · Knowledge pack 0.16.0 (release 0.16) · Source: help topic format-paragraph-text
+
+Summary: Change the font, size, bold, italic, color and alignment of part of a note, and type degree, plus-minus and diameter signs, in the paragraph text box.
+Keywords: mtext editor, paragraph text, format text, bold, italic, underline, strike-through, colour, color, font size, align, degree sign, plus-minus, diameter, textedit, ddedit, text box
+
+## What you'll do
+
+Write a note, make one word bold and red, change its size, add a degree sign, and finish.
+
+## Steps
+
+1. Type `MTEXT` and press Enter, or double-click an existing text, or type `TEXTEDIT` and pick it. The text box opens with a formatting row above it.
+2. Type your note. Enter starts a new paragraph.
+3. Select a word with the mouse or Shift+Right.
+4. In the formatting row use **Font** to open the font list (the same one as in the text style (see workflows/cadcraft/text-styles.txt) dialog: built-in, SHX fonts you loaded, common fonts, your computer's fonts, or **Other...** for any name; in the 0.14 lab build you can type part of a name to find it (see workflows/cadcraft/text-styles.txt)) and pick the font (in the 0.15 lab build each row of this list writes the text in the box in that font, with the font's name beside it, up to 24 characters; with an empty box, and for SHX fonts, a row shows the name only), **Size** for the size of the selection, and the buttons **Bold**, **Italic**, **Underline** and **Strike-through**, and **Color** to pick a color. With nothing selected, **Size** changes all of the text.
+5. Use **Align left**, **Center** or **Align right** for the alignment.
+6. To type a symbol, put the cursor where it goes and click **Degree sign**, **Plus-minus sign** or **Diameter sign**.
+7. Click **OK** or press Ctrl+Enter to save the text. **Cancel** or Esc leaves it as it was.
+
+## Notes
+
+- The box also has **Height**, **Line spacing**, **Width** (0 = no wrapping) and **Justify**.
+- The formatting is written as paragraph text codes together with the plain words, so find, snap, DXF and DWG keep working. Set the font of whole notes with a text style (see workflows/cadcraft/text-styles.txt).
+- There are no bullet or numbered lists, tab ruler or justified paragraphs yet.
+- Plotted PDFs set text in Helvetica.

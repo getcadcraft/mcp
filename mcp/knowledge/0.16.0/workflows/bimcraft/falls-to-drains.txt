@@ -1,0 +1,63 @@
+# Slope a shower floor to its drain
+
+App: BimCraft · Kind: workflow · Knowledge pack 0.16.0 (release 0.16) · Source: help topic falls-to-drains
+
+Summary: A worked example. Draw a small floor, give its finish a fall to a floor drain or a channel drain, read the thickness and volume, and cut it to see the slope.
+Keywords: fall, falls, slope, drain, floor drain, channel drain, screed, wet room, gully, shower floor, balcony, garage floor, 1:80, tutorial
+
+## What you'll do
+
+Give a 2400 × 1800 mm shower floor a finish that falls to a drain. The finish is an element of its own lying on the floor, so the floor under it stays flat. You will see the arrows on the plan, read how thick the finish gets, try a channel drain instead and cut through the floor in 3D.
+
+## Draw the floor
+
+1. Start a new building (Start a new building (see manual/bimcraft/start-a-new-building.txt)). Set **Units** to **Millimeters**.
+2. With the plan of a level showing, scroll to zoom in near the origin.
+3. Choose **Floor by outline**. In the ribbon layout it is on the **Architecture** tab, under the small arrow of the **Build** group.
+4. Click four corners to make a rectangle 2400 wide and 1800 deep, then press Enter. The lengths show beside the pointer as you go.
+5. Press Esc to leave the tool, and click the floor's outline to pick it.
+
+## Place the drain
+
+In **Properties**, find **Falls**, press **Add a drain** and click the middle of the floor. The plan shows the drain and four arrows, each labelled **1:80**.
+
+Pick the floor again and read the figures under **Falls**: **20** at the drain, **39** at the **Thickest** point (a corner, 1500 from the drain) and a **Volume** of **0.130 m³**.
+
+## Try a channel drain and a limit
+
+1. Press **Remove** beside the drain. With no drain left the finish goes.
+2. Press **Add a channel drain** and click the two ends of the left side.
+3. Pick the floor. Type **2 %** in **Fall**; it is shown as **1:50**. The whole top is now one plane with one arrow, **68** at the far side.
+4. Type **40** in **Limit**. A warning says the finish is thicker than that.
+
+## See the slope
+
+1. Remove the channel drain, add a drain in the middle again and set **Fall** to **1:10**. This is far steeper than you would build; it is only to make the dip easy to see.
+2. Switch to **3D** and press X for a section plane (see workflows/bimcraft/section-plane.txt) (where X goes to the command line, as in the ribbon layout, press Enter too). Choose **Front**: the cut passes halfway across the floor, through the drain.
+3. Scroll to zoom in. The cut face dips to the drain.
+4. Choose **Off** in the section bar to take the cut away, and set the fall back to **1:80**.
+
+## Two drains
+
+Add a second drain to any floor and a dash-dot **ridge** line appears where the two meet: each side falls to its own drain. A floor takes up to 12.
+
+## Heights you set
+
+Instead of drains you can type the heights yourself. In **Falls**, press **Heights you set**: the finish becomes flat at the **Edge height** (40 mm to start, 1.5 inches in feet and inches) and the panel shows the ways to shape it. Press **Falls to drains** to go back; the entries of the way you left are kept in the file and come back when you switch again.
+
+1. Type the **Height of the next point**, press **Add a point** and click the floor. The point is a small circle with a cross and its height is written beside it on the plan. Click again for more points; Esc ends. A floor takes up to 60 points.
+2. Under **Points** each point has its height box, **Move** (click its new place) and **Remove**.
+3. Under **Corner heights** type a height for any corner of the floor, or press **Pick a corner** and click the corner to jump to its box. A corner with no height of its own takes the edge height. Only the triangles at that corner change.
+4. **Fold line**, then click two points or corners: the top is a straight crease between them, and no triangle crosses it. A fold line across an opening is cut by the opening. Fold lines may meet at their ends but not cross, and a floor takes up to 80.
+
+The top passes through every height you set and is flat between them: inside each triangle of the plan mesh the height is the plane through its three corners. Read-outs show the **Thinnest** place and the **Thickest** place (by the name of the point or corner), and the volume. A height can not be lower than the **Least thickness**: the panel names the point and refuses. If the thickest place is over the **Limit**, a warning names it.
+
+A point inside an opening, off the floor, or at the same place as another point or a corner is refused in words. When the floor is moved, turned or mirrored its points and fold lines go with it. When you stretch the outline, a point that is now off the floor is removed (its fold lines with it) and the status line says so; a new corner takes the height of the old surface there.
+
+## What you should see
+
+- The schedule **Floor falls** lists the floor with its drains, fall, thickness, area and volume.
+- Each change is one step: Ctrl+Z (Cmd+Z on a Mac) takes it back.
+- With drains, heights are measured straight to the nearest drain. This is a drawing aid, not a drainage calculation, and the starting fall is our own figure, not from a standard: check the rules where you build.
+
+The settings, what follows the floor and what is not built are in Floors of any shape (see workflows/bimcraft/floors-by-outline-and-ramps.txt).

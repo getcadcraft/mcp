@@ -3,14 +3,14 @@
  "formatVersion": 1,
  "versions": [
   {
-   "version": "0.15.1",
+   "version": "0.16.0",
    "channel": "release",
-   "release": "0.15.1",
-   "date": "2026-12-18",
-   "documents": 1123,
-   "index": "0.15.1/index.json",
-   "readme": "0.15.1/README.txt",
-   "zip": "0.15.1/cadcraft-knowledge-0.15.1.zip"
+   "release": "0.16",
+   "date": "2026-12-22",
+   "documents": 1132,
+   "index": "0.16.0/index.json",
+   "readme": "0.16.0/README.txt",
+   "zip": "0.16.0/cadcraft-knowledge-0.16.0.zip"
   }
  ]
 }

@@ -1,0 +1,157 @@
+# Keyboard and mouse
+
+App: MarkupCraft · Kind: manual · Knowledge pack 0.16.0 (release 0.16) · Source: help topic keyboard
+
+Summary: Every key, mouse action and touch gesture MarkupCraft understands, grouped, plus the shortcuts the browser keeps.
+Keywords: keyboard, shortcuts, hotkeys, keys, mouse, wheel, right click, middle button, trackpad, touch, gestures, pinch, space pan
+
+Shortcuts written with Ctrl (Cmd on a Mac) accept either ⌘ or Control on a Mac, and Ctrl on Windows and Linux. Tool letters work only when you are not typing in a box; while you type, letters are just letters. See also Keys, mice and trackpads (see manual/basics/keys.txt).
+
+## Tools
+
+| Key | Tool |
+|---|---|
+| V | **Select** |
+| H | **Pan** |
+| B | **Content**: the page's own lines, pictures and text (see Change the page's own content (see workflows/markupcraft/page-content.txt)) |
+| P | **Pen** |
+| I | **Highlight** |
+| L | **Line** |
+| A | **Arrow** |
+| R | **Rectangle** |
+| E | **Ellipse** |
+| Y | **Polyline** |
+| G | **Polygon** |
+| C | **Cloud** (drag a box) |
+| Shift+C | **Free cloud** |
+| K | **Callout** |
+| T | **Text** |
+| N | **Note** |
+| S | **Stamp** |
+| M | **Length** |
+| Q | **Area** |
+| U | **Count** |
+| O | **Arc** |
+| X | **Angle** |
+
+**Calibrate** has no key: use its toolbar button or the scale button in the status bar. Tool letters are ignored when Alt is held.
+
+## While drawing
+
+| Key or action | What it does |
+|---|---|
+| Shift while drawing | Lines, arrows, lengths and polyline sides at 45° steps; rectangles, ellipses and box clouds square; pen and highlighter one straight stroke |
+| Double-click, Enter or right-click | Finish a polyline, polygon, free cloud or area |
+| Backspace | Remove the last point of a polyline, polygon, free cloud or area |
+| Esc | Cancel what you are drawing; with nothing in progress, clear the selection; with nothing selected, go back to **Select** |
+| Ctrl+Enter (Cmd+Enter on a Mac) | Finish typing in a text box, callout or note (or click outside it) |
+| Esc while typing | Cancel the text you were typing |
+| Shift-click with **Count** | Remove the nearest dot of the selected count group |
+
+## Selecting and editing
+
+| Key or action | What it does |
+|---|---|
+| Click | Select a markup |
+| Shift-click | Add or remove a markup from the selection |
+| Drag left to right on empty sheet | Select what is fully inside the window |
+| Drag right to left on empty sheet | Select what the window touches |
+| Ctrl+A (Cmd+A on a Mac) | Select every markup on this sheet |
+| Drag a selected markup | Move it (Shift: along 45° steps) |
+| Drag a handle | Resize or reshape (Shift: keep proportions, or 45°) |
+| Arrow keys | Nudge the selection one screen pixel (Shift: ten) |
+| Double-click, or Enter | Edit the text of a text box, callout or note; for a stamp, open **Properties** |
+| Delete or Backspace | Delete the selection |
+| Esc | Select nothing |
+| Ctrl+Z (Cmd+Z on a Mac) | Undo |
+| Ctrl+Y (Cmd+Y on a Mac) or Ctrl+Shift+Z (Cmd+Shift+Z on a Mac) | Redo |
+
+## Cut, copy and paste
+
+The same commands are in the toolbar's **Edit** group (**Copy**, **Paste**) and its **More** menu, each with its key. Every one is a single undo step. See Copy, paste and duplicate (see workflows/markupcraft/select-and-edit.txt).
+
+| Key | What it does |
+|---|---|
+| Ctrl+X (Cmd+X on a Mac) | Cut: copy the selection and delete it |
+| Ctrl+C (Cmd+C on a Mac) | Copy the selection |
+| Ctrl+V (Cmd+V on a Mac) | Paste. With the pointer on the sheet, the copy lands centered where it points; otherwise beside the original. Settings can make it always paste beside the original. |
+| Ctrl+Shift+V (Cmd+Shift+V on a Mac) | Paste in place: the same spot on the sheet, on this sheet or another |
+| Ctrl+D (Cmd+D on a Mac) | Duplicate the selection beside it (the clipboard is left alone) |
+
+## Help
+
+| Key | What it does |
+|---|---|
+| F1 | Open or close this help (a panel at the side; the sheet stays usable). Also **Help** in the bar at the top. |
+| Esc in the help | Close the help |
+
+> Only on a Mac:
+> On most Mac keyboards, press F1 with **fn** (or the globe key), or use **Help**. See Keys, mice and trackpads (see manual/basics/keys.txt).
+
+## Files and sheets
+
+| Key | What it does |
+|---|---|
+| Ctrl+N (Cmd+N on a Mac) | New blank pages (when the browser lets the page have the key; see Start with blank pages (see workflows/markupcraft/open-a-plan-set.txt)) |
+| Ctrl+O (Cmd+O on a Mac) | Open PDFs |
+| Ctrl+P (Cmd+P on a Mac) | Print (see Print, and change the pages (see workflows/markupcraft/pages-and-printing.txt)) |
+| Ctrl+F (Cmd+F on a Mac) | Find text in the drawings (see Find text (see workflows/markupcraft/find-text.txt)) |
+| Ctrl (Cmd on a Mac)+click a linked markup | Follow its sheet link; Alt+Left goes back (see Sheet links (see workflows/markupcraft/sheet-links.txt)) |
+| Ctrl+S (Cmd+S on a Mac) | Save a marked-up copy |
+| PageDown / PageUp | Next / previous sheet |
+| Enter in **Search sheets** | Open the first matching sheet |
+| Ctrl+Enter (Cmd+Enter on a Mac) in **Write a reply** | Send the reply |
+
+## Zoom and pan
+
+| Key or action | What it does |
+|---|---|
+| Mouse wheel | Zoom in or out around the pointer (the wheel never scrolls) |
+| Ctrl + wheel | Zoom faster |
+| Plus or Minus (also with Ctrl (Cmd on a Mac)) | Zoom in or out around the middle; = works as plus |
+| Ctrl+0 (Cmd+0 on a Mac) | **Fit page** |
+| Ctrl+9 (Cmd+9 on a Mac) | **Fit width** |
+| Drag with the middle button | Pan |
+| Drag with the right button | Pan (when you are not in the middle of a polyline) |
+| Hold Space and drag | Pan |
+| Arrow keys with nothing selected | Pan |
+| Ctrl+Shift+F | Screen mode: normal, full screen, full screen with bars hidden (Control key on every computer) |
+
+> Only on a Mac:
+> **On a trackpad:** two-finger scrolling zooms. Pinch also zooms in Chrome, Edge and Firefox. Pan with Space held while you drag, or with the **Pan** tool. A two-finger click is a right-click and finishes a polyline. Control-click may act as a plain click here rather than a right-click, so use a two-finger click.
+
+> Only on a touch screen:
+> ## Touch
+>
+> | Gesture | What it does |
+> |---|---|
+> | One finger | Draw with the current tool, or select |
+> | Two fingers | Pinch to zoom around their middle, move to pan |
+> | Second finger during a stroke | Cancels the stroke and zooms instead |
+> | Double-tap | Finish a polyline, polygon, free cloud or area |
+>
+> Count dots, notes, polyline points and the second point of a two-point tool are placed when the finger lifts. See Review on an iPad or touch screen (see workflows/markupcraft/review-on-a-tablet.txt).
+
+## Shortcuts the browser keeps
+
+- Ctrl+W (Cmd+W on a Mac), Ctrl+T (Cmd+T on a Mac), Ctrl+N (Cmd+N on a Mac) and Ctrl+Q (Cmd+Q on a Mac) belong to the browser. Closing the tab or window with unsaved markups loses them, after the browser's "Leave site?" question on a computer.
+- Most browsers keep Ctrl+N (Cmd+N on a Mac) for a new window, so in a browser tab use **New** in the toolbar; the desktop app and Studio pass the key to MarkupCraft.
+- MarkupCraft takes Ctrl+O (Cmd+O on a Mac), Ctrl+S (Cmd+S on a Mac), Ctrl+D (Cmd+D on a Mac), Ctrl+A (Cmd+A on a Mac), Ctrl+V (Cmd+V on a Mac), Ctrl+Shift+V (Cmd+Shift+V on a Mac), Ctrl+0 (Cmd+0 on a Mac), Ctrl+Plus (Cmd+Plus on a Mac) and Ctrl+Minus (Cmd+Minus on a Mac) away from the browser while the app has the keyboard, and Ctrl+C (Cmd+C on a Mac) and Ctrl+X (Cmd+X on a Mac) while markups are selected. Ctrl+, (Cmd+, on a Mac) opens **Settings**. To zoom the whole browser page instead, use the browser's menu.
+- Ctrl+9 (Cmd+9 on a Mac) jumps to the last browser tab in some browsers before MarkupCraft sees it. If that happens, use **Fit width** under the sheet.
+- Esc in full screen also leaves full screen.
+
+## When a key does nothing
+
+- **You are typing in a box.** Click on the sheet first. (A click with a drawing tool draws; press Esc afterward or use Ctrl+Z (Cmd+Z on a Mac).)
+- **A dialog is open.** Keys go to the dialog until it closes.
+- **You just clicked a toolbar button** and the arrow keys or Space act on that button instead. Move the pointer over the sheet and use the wheel or middle button, or press a tool letter instead of clicking buttons.
+
+## Where Move lives
+
+There is no Move command: select a markup and drag it (Shift keeps 45° steps). A pin is moved with **Move pin**, and a page with **Move page earlier** or **Move page later**.
+
+## When the working card is up
+
+While the working card is on screen, Esc does what its Stop button does: it stops that job (the newest card, if several are up). It does nothing to a card that has no Stop button, and a text box or a dialog that has the focus keeps its own Esc. Work that never opens the card is not covered.
+
+Some long jobs that run in the background, such as reading a Revit or STEP file with its add-on, also have a **Hide** button on the card. Press it to keep working: the card becomes a small pill at the bottom right that says how many jobs run, with the newest one's name and progress. Press the pill (or reach it with Tab and press Enter) to list the jobs, each with **Stop** where it can be stopped, and **Show** to bring its card back. Esc closes the list and never stops a hidden job. When a hidden job ends, is stopped or fails, a short note says so, and the sound for long jobs plays if you turned it on in Settings. A job that needs the whole window has no **Hide**.

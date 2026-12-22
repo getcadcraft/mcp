@@ -1,0 +1,98 @@
+# CadCraft assistant recipes
+
+App: CadCraft · Kind: workflow · Knowledge pack 0.16.0 (release 0.16) · Source: the prompt starters of the app's skill packs
+
+Summary: Requests that are tested with every build, each with the tool calls an assistant makes for it.
+
+## Count objects by layer
+
+Open a drawing and say how many objects it has, layer by layer.
+
+Ask: Open {{file}} and tell me how many objects it has, by layer.
+
+The calls an assistant makes (tested with the examples of skill pack cadcraft-drafting):
+
+1. `drawing_open` {"path":"Kitchen/k.dwg"}
+2. `drawing_describe` {"doc":"$o.doc"}
+
+## List one layer
+
+List the objects on a single layer.
+
+Ask: List the objects on layer {{layer}} of {{file}}.
+
+The calls an assistant makes (tested with the examples of skill pack cadcraft-drafting):
+
+1. `drawing_open` {"path":"Kitchen/k.dwg"}
+2. `objects_list` {"doc":"$o.doc","layer":"A-WALL"}
+
+## Draw a rectangle
+
+Make a new drawing with a rectangle of a given size and save it.
+
+Ask: Make a new drawing with a {{width}} x {{depth}} rectangle and save it as {{out}}.
+
+The calls an assistant makes (tested with the examples of skill pack cadcraft-drafting):
+
+1. `drawing_new` {"name":"Room"}
+2. `command_run` {"doc":"$n.doc","input":["RECTANG","0,0","4000,3000"]}
+3. `drawing_save` {"doc":"$n.doc","path":"room.dwg"}
+
+## Purge and save a tidy copy
+
+Remove unused blocks and save the result under a new name, leaving the original alone.
+
+Ask: Purge the unused blocks in {{file}} and save a tidy copy as {{out}}.
+
+The calls an assistant makes (tested with the examples of skill pack cadcraft-drafting):
+
+1. `drawing_open` {"path":"Kitchen/k.dwg"}
+2. `drawing_describe` {"doc":"$o.doc"}
+3. `command_run` {"doc":"$o.doc","input":"PURGE"}
+4. `drawing_save` {"doc":"$o.doc","path":"Kitchen/tidy.dwg"}
+
+## Insert a block
+
+Place a block of the drawing at a point and save.
+
+Ask: Insert the first block of {{file}} at {{x}},{{y}} and save it as {{out}}.
+
+The calls an assistant makes (tested with the examples of skill pack cadcraft-drafting):
+
+1. `drawing_open` {"path":"Kitchen/k.dwg"}
+2. `drawing_describe` {"doc":"$o.doc"}
+3. `block_insert` {"doc":"$o.doc","block":"$d.blocks.0.name","at":[1000,1000]}
+4. `drawing_save` {"doc":"$o.doc","path":"Kitchen/ins.dwg"}
+
+## Check that a layer is empty
+
+Run a standards check that nothing sits on a given layer.
+
+Ask: Check {{file}}: nothing may be on layer {{layer}}.
+
+The calls an assistant makes (tested with the examples of skill pack cadcraft-standards):
+
+1. `drawing_open` {"path":"Kitchen/k.dwg"}
+2. `drawing_check` {"doc":"$o.doc","rules":{"layers":{"noObjectsOn":["0"]}}}
+
+## Plot the first layout to PDF
+
+Plot a drawing's first layout to a PDF.
+
+Ask: Plot the first layout of {{file}} to {{out}}.
+
+The calls an assistant makes (tested with the examples of skill pack cadcraft-standards):
+
+1. `drawing_open` {"path":"Kitchen/k.dwg"}
+2. `drawing_describe` {"doc":"$o.doc"}
+3. `drawing_plot` {"doc":"$o.doc","layout":"$d.layouts.0.name","out":"Plots/sheet.pdf"}
+
+## Save a copy in another DWG version
+
+Write a copy of a drawing as a DWG of another version, for someone with older software.
+
+Ask: Save a copy of {{file}} as a {{version}} DWG at {{out}}.
+
+The calls an assistant makes (tested with the examples of skill pack cadcraft-standards):
+
+1. `drawing_convert` {"path":"Kitchen/k.dwg","out":"Out/k2013.dwg","version":"2013"}

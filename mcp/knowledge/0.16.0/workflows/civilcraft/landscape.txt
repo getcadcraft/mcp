@@ -1,0 +1,39 @@
+# The Landscape workspace
+
+App: CivilCraft · Kind: workflow · Knowledge pack 0.16.0 (release 0.16) · Source: help topic landscape
+
+Summary: Planting plans, grading, paving, walls, steps, irrigation and landscape sheets on the same site, the same surfaces and the same file as the civil work.
+Keywords: landscape, landscape architecture, garden, planting, plants, trees, grading, hardscape, paving, irrigation, sprinklers, workspace, site design, landscape plan
+
+The Landscape workspace puts landscape design tools on the CivilCraft site you already have: the same survey points, the same existing ground, the same proposed surface and the same project file.
+
+## Open it
+
+Choose **Surface** › **More** › **Landscape workspace**. The toolbar then shows a **Workspace** choice and a **Landscape** group, and the Surface, Design and GIS groups step aside to make room. Choose **Civil** under Workspace to go back. The Workspace choice stands after File, Edit and View; in a layout with tool rows, a toolbox or tool sets it is a group of buttons that is always there. CivilCraft remembers the workspace you used last on this computer.
+
+The left panel gains three sections at the top:
+
+- **Plants**: the plant list, to search and to choose what you place. See The plant list (see workflows/civilcraft/plant-list.txt).
+- **Grading checks**: slope analysis, flow arrows and ponding. See Grading (see workflows/civilcraft/landscape-grading.txt).
+- **Irrigation**: the heads and pipes you place next, the water supply's settings. See Irrigation (see workflows/civilcraft/irrigation.txt).
+
+## What is in the Landscape group
+
+| Tool | What it does | Topic |
+|---|---|---|
+| **Plant**, **Bed**, **Hedge** | Single plants, planting beds filled at the plants' spacing, hedges along a line | Planting (see workflows/civilcraft/planting.txt) |
+| **Grade** | Platforms, berms, swales, grading areas with spot elevations and contours, slope and flow checks | Grading (see workflows/civilcraft/landscape-grading.txt) |
+| **Hardscape** | Paving, paths, walls, curbs, ramps and steps that follow the ground | Hardscape (see workflows/civilcraft/hardscape.txt) |
+| **Areas** | Planted areas: lawns, beds, meadows and groundcover with a build-up, clipped around hardscape | Planted areas (see workflows/civilcraft/planted-areas.txt) |
+| **Levels** | Ground modifiers in order with cut and fill, spot levels, gradient arrows, section lines | Ground modifiers (see workflows/civilcraft/ground-modifiers.txt), Sections (see workflows/civilcraft/landscape-sections.txt) |
+| **Irrigation** | Heads, pipes, valves, drip lines, the supply, coverage and a hydraulic check | Irrigation (see workflows/civilcraft/irrigation.txt) |
+| **More** | From a line (objects kept linked to linework), the plant schedule, the plant table, worksheets, plant graphics, freeform objects, landscape sheets and the publish set, IFC export, plant size and labels | Objects from linework (see workflows/civilcraft/objects-from-lines.txt), Plant records (see workflows/civilcraft/plant-records.txt), Worksheets (see workflows/civilcraft/worksheets.txt), Landscape sheets (see workflows/civilcraft/landscape-sheets.txt), Freeform objects (see workflows/civilcraft/freeform-objects.txt) |
+
+Everything you add is one undo step, is saved in the project file, and draws on the plan on layers named `L-PLNT-…`, `L-GRAD-…`, `L-HARD-…` and `L-IRRG-…`, so the DXF, DWG and PDF exports carry it too.
+
+## One surface for everything
+
+Platforms, berms, swales, grading areas, paving and paths are graded into the **proposed surface**, the same one corridors and pads use. The **existing ground** never changes. Plants sit on whichever ground is under them, so they move when the grading changes. Earthwork counts the landscape grading with everything else.
+
+> Tip:
+> New to it? Design a garden, start to finish (see workflows/civilcraft/landscape-walkthrough.txt) goes through the whole workspace on the sample site.

@@ -1,0 +1,66 @@
+# Start a takeoff and open a plan set
+
+App: TakeoffCraft · Kind: workflow · Knowledge pack 0.16.0 (release 0.16) · Source: help topic open-plan-set
+
+Summary: Open one or several PDFs as a plan set, find your way round the sheets, and move between them.
+Keywords: open, plan set, several pdfs, multiple files, sheets, drawings, page labels, sheet list, navigate, drop, handoff, open in another app, markup
+
+A plan set is often several PDFs: architectural, structural, mechanical. TakeoffCraft opens them side by side as one list of sheets, and one takeoff can cover all of them.
+
+## Open the PDFs
+
+1. Choose **Open plans** in the **File** group, or press Ctrl+O (Cmd+O on a Mac). (The other menu styles call it **Open PDFs…**.)
+2. In the file dialog, select every PDF of the set. Hold Ctrl (on a Mac: Command) to pick several, or Shift to pick a range.
+3. Choose Open.
+   A "Opening (name)…" message shows while each file is read. Then every page appears under **Sheets** and the first page of the first new PDF opens.
+
+You can also drag the PDFs from File Explorer (on a Mac: Finder; on Linux: your file manager) and drop them anywhere on TakeoffCraft. A "Drop PDFs, DWG or DXF drawings, or a .takeoffcraft project" frame appears while you drag.
+
+To add more PDFs later, do the same again. PDFs that are already open are skipped.
+
+The start screen also lists the PDFs and takeoffs you opened recently, in browsers that let a page open a file again (Chrome and Edge). Click one to open it; the browser may ask for permission first. See Your files (see manual/basics/your-files.txt).
+
+> Note:
+> Nothing is uploaded. The browser reads the PDFs on your computer, and they are gone from TakeoffCraft when you close the tab or choose **New**.
+
+## Drawings beside PDFs
+
+**Open plans** also takes DWG and DXF drawings, alone or together with PDFs: each drawing's model space and layouts become sheets in the same list. See Open a DWG or DXF drawing (see workflows/takeoffcraft/open-a-drawing.txt), then Count from a drawing (see workflows/takeoffcraft/count-from-a-drawing.txt).
+
+## A PDF handed over from another app
+
+Another app of the lineup can hand you the PDF it has open: it opens TakeoffCraft in a new tab and the PDF opens there as if you had dropped it. The status bar says "Opened (name), handed over from (app). The original file is unchanged." Nothing is uploaded; the file passes through this browser's own storage and is gone from it once it opens.
+
+If the status bar says the PDF "did not arrive", the tab waited too long or the PDF was already opened in another tab: open it with **Open plans**.
+
+The other way round, when MarkupCraft runs where you are and can take a file, the sheet bar under the drawing has a **MarkupCraft** button: it opens the PDF of the sheet on screen in MarkupCraft, in a new tab, to review and mark it up.
+
+## Find a sheet
+
+- Scroll the **Sheets** list on the left and click a sheet.
+- Type in **Search sheets** at the top of the list to filter by sheet number, file name or page label. The count beside **Sheets** shows "3 of 40" while a filter is on.
+- Press PageDown for the next sheet and PageUp for the previous one. They follow the list as filtered.
+
+> Only on a Mac:
+> On a Mac keyboard without Page Up and Page Down keys, press fn with the up or down arrow.
+
+## How sheets are named
+
+- A page whose PDF gives it a label, such as `A-101`, is named by that label.
+- A page with no label (or a label that is just its page number) is named "(file name), page (n)".
+- With several PDFs open, labeled sheets also carry the file name: "A-101 — Architectural".
+
+Sheet names cannot be typed in by hand yet.
+
+## Look around a sheet
+
+- Turn the mouse wheel to zoom at the pointer.
+- Drag with the left or middle button to pan. With **Auto count**, or when you start on a mark's corner, hold Space while you drag, or drag with the middle button.
+- Press F or choose **Fit page** to see the whole sheet; W or **Fit width** fits its width.
+- Press Plus or = to zoom in and Minus to zoom out, around the middle of the view.
+
+Each sheet remembers its own zoom and position while it stays open.
+
+## Next
+
+Before you can measure a sheet, it needs a scale: Set the scale (see workflows/takeoffcraft/set-the-scale.txt).
